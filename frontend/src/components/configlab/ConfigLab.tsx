@@ -603,14 +603,46 @@ function ConfigLabInner(props: ConfigLabProps) {
     }
   }
 
+  /** Must match inject_hint_guard() in main.py, which switches from withholding
+   * to revealing at the same number. */
+  const WRONG_BEFORE_REVEAL = 4;
+
+  /** What this step's answer actually is, in words, for the reveal below.
+   * Every step shape has one; only its spelling differs — and the union makes
+   * all three branches mandatory, since `s.answer` exists on only one of them.
+   * The two PC branches are unreachable as things stand: `wrong` is incremented
+   * in exactly one place, the terminal's no-match path, and neither PC dialog
+   * touches it, so a student stuck on a pcconfig/pcping step never reaches the
+   * threshold. They are written out anyway so that whenever the PC dialogs do
+   * start counting, the reveal is already right rather than silently wrong. */
+  function answerOf(s: Step): string {
+    if (s.type === 'pcconfig')
+      return `ตั้งค่าบน PC (คลิกไอคอน PC บนแผนภาพ ไม่ใช่พิมพ์ในเทอร์มินัล): IP Address ${s.expected.ip} | Subnet Mask ${s.expected.mask} | Default Gateway ${s.expected.gateway}`;
+    if (s.type === 'pcping')
+      return `พิมพ์ใน Command Prompt ของ PC (คลิกไอคอน PC บนแผนภาพ): ping ${s.target.ip}`;
+    return s.answer.split('\n').map((l) => l.trim()).filter(Boolean).join(' แล้ว ');
+  }
+
   function buildSys(): string {
     const s = steps[appRef.current.step - 1];
+    // The command itself goes in ONLY past the threshold. The model cannot leak
+    // what it was never sent, so before that the guard is not the only thing
+    // standing between a student and the answer — and without it past the
+    // threshold the model has nothing to reveal but a guess: it is told the
+    // step's name, never its addresses, so it invents a next-hop that looks
+    // right and the terminal then rejects (measured 7 Oct 2026: on Lab 5 step 5
+    // every model answered 192.168.x.x where the answer is 10.0.0.2).
+    const reveal =
+      s && appRef.current.wrong >= WRONG_BEFORE_REVEAL
+        ? `\nคำตอบที่ถูกต้องของ Step นี้ (เฉลยได้แล้วเพราะผิดครบ ${WRONG_BEFORE_REVEAL} ครั้ง — บอกตามนี้ตรงๆ ห้ามแต่งค่าอื่นขึ้นมาเอง): ${answerOf(s)}`
+        : '';
     return (
       'Role: Cisco IOS Networking Tutor\nLanguage: Thai, ใช้ครับ\n' +
       `Subject: ${systemSubject}\nRef: ${systemRef}\n` +
       'Rules: ตอบสั้นไม่เกิน 4 ประโยค, wrong>=4 ให้เฉลย\n' +
       "UI ที่ผู้เรียนเห็นบนหน้าจอ (อ้างอิงได้เฉพาะสิ่งเหล่านี้เท่านั้น): แผนภาพ Topology ด้านบน | แท็บ 'ตาราง IP' มีตาราง IP/Subnet Mask/Interface ของทุกอุปกรณ์ | รายการขั้นตอนด้านซ้าย | กล่อง 'สิ่งที่ต้องทำตอนนี้' ใต้เทอร์มินัล ห้ามอ้างถึงเอกสาร ใบงาน หรือไฟล์ PDF ที่ไม่มีอยู่ในหน้าจอนี้\n" +
-      `Current: Step ${appRef.current.step}/${steps.length} — ${s ? s.name : ''} | Mode: ${appRef.current.prompt} | Wrong: ${appRef.current.wrong}`
+      `Current: Step ${appRef.current.step}/${steps.length} — ${s ? s.name : ''} | Mode: ${appRef.current.prompt} | Wrong: ${appRef.current.wrong}` +
+      reveal
     );
   }
 

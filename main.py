@@ -33,7 +33,12 @@ MODEL_DEFAULT      = os.getenv("MODEL_DEFAULT",  "google/gemini-2.5-flash")
 # every hint cost a wasted round trip before falling through to MODEL_DEFAULT:
 # about 9 seconds for an answer gemini gives in about 1.2.
 MODEL_FAST         = os.getenv("MODEL_FAST",     "google/gemini-2.5-flash")
-MODEL_FALLBACK     = os.getenv("MODEL_FALLBACK", "qwen/qwen3-32b")
+# Was qwen3-32b, on the theory that the student who has failed four times
+# deserves the cleverest model. Measured 7 Oct 2026 against the real
+# buildSys() prompt: qwen took 31.1 s (26.2-35.4) and gemini 1.5 s
+# (1.3-1.7), and both revealed the command every time — the 30 extra
+# seconds bought nothing, in front of the most frustrated student there is.
+MODEL_FALLBACK     = os.getenv("MODEL_FALLBACK", "google/gemini-2.5-flash")
 ALLOWED_ORIGINS    = os.getenv("ALLOWED_ORIGINS", "*").split(",")
 GOOGLE_CLIENT_ID   = os.getenv("GOOGLE_CLIENT_ID", "")
 ALLOWED_EMAIL_DOMAIN = os.getenv("ALLOWED_EMAIL_DOMAIN", "email.kmutnb.ac.th").lower()
@@ -198,7 +203,7 @@ def is_reasoning_model(model: str) -> bool:
 # ─── Helper: select model ──────────────────────────────────
 def select_model(task: str, wrong_count: int) -> str:
     if wrong_count >= 4:
-        return MODEL_FALLBACK   # ฉลาดที่สุด ใช้ตอนผิดเยอะ
+        return MODEL_FALLBACK   # ใช้ตอนผิดเยอะ — เฉลยได้แล้ว จึงต้องมาเร็ว
     if task == "hint":
         # Hints are short and wanted immediately, so this is the quickest model
         # rather than the cleverest. It is the same model as MODEL_DEFAULT since

@@ -116,8 +116,9 @@ def init_db():
         # table scan once these grow past a handful of rows per student.
         conn.execute("CREATE INDEX IF NOT EXISTS idx_quiz_attempts_student ON quiz_attempts(student_id, course_id, lab_id)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_chat_logs_student ON ai_chat_logs(student_id, course_id)")
-        # runs last: it touches every table above, so they must all exist first.
+        # run last: they touch every table above, so all must exist first.
         _migrate_naive_timestamps(conn)
+        _migrate_unearned_completions(conn)
 
 
 def _migrate_naive_timestamps(conn):
@@ -139,6 +140,36 @@ def _migrate_naive_timestamps(conn):
                   AND {col} NOT LIKE '%+%'
                   AND {col} NOT LIKE '%Z'
             """)
+
+
+def _migrate_unearned_completions(conn):
+    """Clear `completed` on rows that claim a lab was finished while steps_done
+    is short of total_steps.
+
+    Rows like this predate the ProgressRequest validator, which now rejects the
+    same combination with a 422, and _migrate_progress_table cannot catch them:
+    it clamps steps_done and negatives but copies `completed` through unchanged,
+    and it returns early on a table that is already at the current schema. So a
+    database carrying the old bug's footprint would keep it forever.
+
+    Of the two values, steps_done is the measured one — the engine writes it as
+    the student finishes each step — while `completed` is a claim the page made
+    in one call. Where they disagree the count is the better evidence, so the
+    claim is the one that goes. The alternative, raising steps_done to
+    total_steps, would invent work that was never done.
+
+    It matters beyond tidiness: since the lab-sequence check reads `completed`,
+    one such row unlocks the next lab, and the dashboard counts it as finished.
+
+    Idempotent — after the UPDATE nothing matches the WHERE any more. Rows with
+    total_steps = 0 are left alone: `0 < 0` is false, and a lab that never
+    reported a total is a different question from one that reported and fell
+    short. Timestamps are deliberately untouched, since the student's last real
+    activity is not what changed here."""
+    cur = conn.execute(
+        "UPDATE progress SET completed = 0 WHERE completed = 1 AND steps_done < total_steps"
+    )
+    return cur.rowcount
 
 
 def _migrate_progress_table(conn):

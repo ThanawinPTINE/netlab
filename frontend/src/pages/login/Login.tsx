@@ -68,11 +68,11 @@ export default function Login() {
 
   return (
     <>
+      <a className="skip-link" href="#main">ข้ามไปเนื้อหาหลัก</a>
       <header className="login-topbar">
         <a className="brand" href="/index.html">
           NET<span>Lab</span>
         </a>
-      <a className="skip-link" href="#main">ข้ามไปเนื้อหาหลัก</a>
       </header>
       <main id="main" tabIndex={-1}>
 

@@ -164,6 +164,7 @@ function DashboardInner() {
 
   return (
     <>
+      <a className="skip-link" href="#main">ข้ามไปเนื้อหาหลัก</a>
       <header className="topbar">
         <a className="brand" href="/index.html">
           NET<span>Lab</span>
@@ -184,7 +185,6 @@ function DashboardInner() {
           </div>
           <ThemeToggle />
         </div>
-      <a className="skip-link" href="#main">ข้ามไปเนื้อหาหลัก</a>
       </header>
       <main id="main" tabIndex={-1}>
 

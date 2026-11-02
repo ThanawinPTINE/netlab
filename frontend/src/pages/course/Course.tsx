@@ -1,19 +1,22 @@
 import { useEffect, useState } from 'react';
-import { RequireAuth, useAuth } from '../../context/AuthContext';
+import { RequireAuth, isGuestProfile, useAuth } from '../../context/AuthContext';
 import { getProgress } from '../../lib/api';
 import { STATUS_LABEL, buildLabsFromProgress, type LabWithStatus } from '../../data/labMeta';
 import ThemeToggle from '../../components/ThemeToggle';
 import AuthNav from '../../components/AuthNav';
 import './course.css';
 
-function useCourseLabs(): LabWithStatus[] {
+function useCourseLabs(): { labs: LabWithStatus[]; guest: boolean } {
   const { profile, token } = useAuth();
-  const [labs, setLabs] = useState<LabWithStatus[]>(() => buildLabsFromProgress([]));
+  // A guest has no progress row, so nothing can ever unlock for them and a
+  // reload sends them back to square one. Open every lab instead.
+  const guest = isGuestProfile(profile);
+  const [labs, setLabs] = useState<LabWithStatus[]>(() => buildLabsFromProgress([], { unlockAll: guest }));
 
   useEffect(() => {
     const studentId = profile && 'studentId' in profile ? profile.studentId : null;
     if (!studentId || !token) {
-      setLabs(buildLabsFromProgress([]));
+      setLabs(buildLabsFromProgress([], { unlockAll: guest }));
       return;
     }
     let cancelled = false;
@@ -22,18 +25,18 @@ function useCourseLabs(): LabWithStatus[] {
         if (!cancelled) setLabs(buildLabsFromProgress(data.labs));
       })
       .catch(() => {
-        if (!cancelled) setLabs(buildLabsFromProgress([]));
+        if (!cancelled) setLabs(buildLabsFromProgress([], { unlockAll: guest }));
       });
     return () => {
       cancelled = true;
     };
-  }, [profile, token]);
+  }, [profile, token, guest]);
 
-  return labs;
+  return { labs, guest };
 }
 
 function CourseInner() {
-  const labs = useCourseLabs();
+  const { labs, guest } = useCourseLabs();
   const total = labs.length;
   const done = labs.filter((l) => l.status === 'done').length;
   const pct = total ? Math.round((done / total) * 100) : 0;
@@ -111,7 +114,9 @@ function CourseInner() {
 
       <div className="lab-section">
         <div className="lab-section-title">Lab ทั้งหมดในรายวิชา</div>
-        <div className="lab-section-sub">เรียงตามลำดับ — ต้องเรียนจบ Lab ก่อนหน้าให้ครบก่อนถึงจะปลดล็อก Lab ถัดไป</div>
+        <div className="lab-section-sub">{guest
+              ? 'โหมดผู้เยี่ยมชม — เปิดได้ทุก Lab ไม่ต้องเรียงลำดับ แต่ความคืบหน้าจะไม่ถูกบันทึก'
+              : 'เรียงตามลำดับ — ต้องเรียนจบ Lab ก่อนหน้าให้ครบก่อนถึงจะปลดล็อก Lab ถัดไป'}</div>
         <div className="roadmap">
           {labs.map((l) => {
             const statusClass = l.status === 'done' ? 'ls-done' : l.status === 'active' ? 'ls-active' : 'ls-locked';

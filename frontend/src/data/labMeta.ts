@@ -50,6 +50,12 @@ export const STATUS_LABEL: Record<LabStatus, string> = {
  * stuck locked just because some earlier lab has no page yet. */
 export function buildLabsFromProgress(
   rows: { course_id?: string; lab_id: number; completed: number; steps_done: number; total_steps: number; time_spent_sec: number; wrong_count: number }[],
+  /** `unlockAll` drops the sequence requirement — every lab with a page is open.
+   * It is for guests, who have no progress row to earn an unlock with: their
+   * work is never saved, so a reload would otherwise put them back at Lab 1 with
+   * everything else greyed out, and the sequence it is enforcing does not exist
+   * for them in the first place. Signed-in students never pass it. */
+  opts: { unlockAll?: boolean } = {},
 ): LabWithStatus[] {
   const byId: Record<number, (typeof rows)[number]> = {};
   (rows || []).forEach((r) => {
@@ -63,6 +69,8 @@ export function buildLabsFromProgress(
     let status: LabStatus = 'locked';
     if (!LAB_BUILT[meta.n]) {
       status = 'locked';
+    } else if (opts.unlockAll) {
+      status = done ? 'done' : 'active';
     } else if (done) {
       status = 'done';
       unlockedSoFar = true;

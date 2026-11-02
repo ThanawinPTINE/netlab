@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { RequireAuth, useAuth } from '../../context/AuthContext';
+import { RequireAuth, isGuestProfile, useAuth } from '../../context/AuthContext';
 import { getProgress, type WeeklyActivityRow } from '../../lib/api';
 import { buildLabsFromProgress, type LabWithStatus } from '../../data/labMeta';
 import ThemeToggle from '../../components/ThemeToggle';
@@ -10,13 +10,15 @@ const DAY_LABELS = ['อา', 'จ', 'อ', 'พ', 'พฤ', 'ศ', 'ส'];
 
 function useDashboardData() {
   const { profile, token } = useAuth();
-  const [labs, setLabs] = useState<LabWithStatus[]>(() => buildLabsFromProgress([]));
+  // Same reason as Course.tsx: a guest earns no unlocks, so open every lab.
+  const guest = isGuestProfile(profile);
+  const [labs, setLabs] = useState<LabWithStatus[]>(() => buildLabsFromProgress([], { unlockAll: guest }));
   const [weekly, setWeekly] = useState<WeeklyActivityRow[]>([]);
 
   useEffect(() => {
     const studentId = profile && 'studentId' in profile ? profile.studentId : null;
     if (!studentId || !token) {
-      setLabs(buildLabsFromProgress([]));
+      setLabs(buildLabsFromProgress([], { unlockAll: guest }));
       setWeekly([]);
       return;
     }
@@ -29,14 +31,14 @@ function useDashboardData() {
       })
       .catch(() => {
         if (!cancelled) {
-          setLabs(buildLabsFromProgress([]));
+          setLabs(buildLabsFromProgress([], { unlockAll: guest }));
           setWeekly([]);
         }
       });
     return () => {
       cancelled = true;
     };
-  }, [profile, token]);
+  }, [profile, token, guest]);
 
   return { labs, weekly };
 }

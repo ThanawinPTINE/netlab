@@ -10,9 +10,43 @@ nginx เป็นตัวรับคำขอทั้งหมด: ไฟล
 
 | ไฟล์ | ใช้ทำอะไร |
 |---|---|
-| `nginx-netlab.conf` | config ของ nginx |
+| `install.sh` | สคริปต์ติดตั้ง รันบน server ครั้งเดียวจบ (รันซ้ำได้ ไม่ลบ `netlab.db`/`.env`) |
+| `verify-key.sh` | ตรวจว่า `OPENROUTER_API_KEY` ใน `.env` บน server ใช้ได้จริง — ไม่พิมพ์ค่าคีย์ออกมา |
+| `nginx-netlab.conf` | config ของ nginx สำหรับโดเมนจริง + https |
+| `nginx-netlab-ip.conf` | config ชั่วคราวสำหรับ http บน IP เปล่า — **login ใช้ไม่ได้** |
 | `netlab-backend.service` | ให้ backend รันเองตอนเปิดเครื่อง และรีสตาร์ทเองถ้าล่ม |
 | `env.example` | แม่แบบ `.env` |
+
+---
+
+## ติดตั้งแบบเร็ว (ใช้ `install.sh`)
+
+ขั้นที่ 2–5 ด้านล่างรวมอยู่ใน `install.sh` แล้ว ทำแค่นี้:
+
+```bash
+# บนเครื่องเรา
+npm --prefix frontend run build
+ssh <user>@<server> 'mkdir -p /tmp/netlab'
+scp main.py db.py session.py backup_db.py requirements.txt \
+    deploy/install.sh deploy/env.example deploy/netlab-backend.service \
+    deploy/nginx-netlab-ip.conf deploy/nginx-netlab.conf \
+    <user>@<server>:/tmp/netlab/
+scp -r frontend/dist <user>@<server>:/tmp/netlab/dist
+```
+
+```bash
+# บน server — MODE=ip สำหรับ http บน IP, MODE=domain เมื่อมีโดเมน+ใบรับรองแล้ว
+sudo MODE=ip bash /tmp/netlab/install.sh
+```
+
+สคริปต์จะสร้าง `.env` ให้โดยสุ่ม `SECRET_KEY` ใหม่ แต่ `OPENROUTER_API_KEY` ยังว่าง
+ต้องเติมเอง (`sudo nano /opt/netlab/.env` แล้ว `sudo systemctl restart netlab-backend`)
+AI Tutor จะใช้ไม่ได้จนกว่าจะเติมค่านี้
+
+**เตือนเรื่อง `MODE=ip`:** โหมดนี้ใช้ทดสอบว่า server/nginx/backend/AI ทำงานได้เท่านั้น
+Google Sign-In ใช้กับ IP + http ไม่ได้ (ดูขั้นที่ 0 ข้อ 1) นักศึกษาทุกคนจะเข้าได้แค่
+โหมดผู้เยี่ยมชม ซึ่ง **ไม่บันทึกความคืบหน้าลงฐานข้อมูลเลย** ต้องมีโดเมน https ก่อน
+ถึงจะเปิดให้ใช้จริงได้
 
 ---
 
@@ -141,3 +175,40 @@ cd /opt/netlab/frontend && sudo rm -rf dist.old && sudo mv dist dist.old && sudo
 **Backend**: copy ไฟล์ `.py` ทับของเดิม แล้วรัน `sudo systemctl restart netlab-backend`
 - ฐานข้อมูลจะปรับโครงสร้างให้เองตอน start และไม่ลบข้อมูลเดิม
 - ควรรัน `backup_db.py` ก่อนอัปเดตทุกครั้ง
+
+---
+
+## บันทึกการติดตั้งจริง — 4 พ.ย. 2026
+
+ติดตั้งครั้งแรกบนเซิร์ฟเวอร์ที่รายวิชาให้มา: **Ubuntu 24.04.5 LTS, `10.20.31.36`**
+(Python 3.12.3, 2 cores, RAM 7.8 GB, ดิสก์ว่าง 32 GB) เข้าถึงได้จาก LAN
+มหาวิทยาลัยเท่านั้น ใช้ `MODE=ip`
+
+ผลตรวจหลังติดตั้ง:
+
+| ตรวจ | ผล |
+|---|---|
+| 17 หน้า (6 หน้าหลัก + Lab 1–11) | 200 ทุกหน้า |
+| `netlab-backend` | active, `model_ready:true` |
+| server → openrouter.ai / googleapis.com | 200 / 200 — firewall มหาวิทยาลัยไม่บล็อก |
+| เรียก OpenRouter จาก server จริง | HTTP 200, 1.4–1.5 วินาที |
+| ตาราง DB | ครบ 5 ตาราง ว่าง และมีคอลัมน์ `completed_ever` |
+| `/.env` `/main.py` `/db.py` `/session.py` `/netlab.db` `/backups/` `/.git/config` | 403 ทุกอัน |
+| `/../.env`, `/%2e%2e/.env` | 403 / 400 |
+| `/api/progress/{id}` ไม่มี token / token ปลอม | 422 / 401 |
+| `/api/chat` ไม่มี token | 401 |
+
+**สองเรื่องที่เจอตอนติดตั้งและแก้ไปแล้ว** (อยู่ในไฟล์ของโฟลเดอร์นี้แล้ว):
+
+1. nginx ไม่ขึ้นเลยรอบแรก — `unknown directive "8}\.(js|css)$"` เพราะ nginx อ่าน
+   `{8}` ใน regex ของกฎ cache เป็นวงเล็บเปิดบล็อก ต้องครอบ regex ทั้งก้อนด้วย
+   `"..."` แก้แล้วทั้ง `nginx-netlab-ip.conf` และ `nginx-netlab.conf`
+2. SQLite สร้าง `netlab.db` ด้วยสิทธิ์ 644 — ทุกบัญชีบนเครื่องอ่านชื่อ อีเมล และ
+   ความคืบหน้าของนักศึกษาได้ nginx กันไว้แค่ทางเว็บ `install.sh` จึง `chmod 600`
+   ให้ และตั้ง `backups/` เป็น 700
+
+**ยังเปิดให้นักศึกษาใช้จริงไม่ได้** เพราะยังไม่มีโดเมน: บน `http://10.20.31.36`
+Google Sign-In ใช้ไม่ได้ ทุกคนตกไปเป็นโหมดผู้เยี่ยมชม ซึ่ง `saveProgress()` ไม่ทำงาน
+และ `/chat` ตอบ 401 เพราะไม่มี token — ไม่มีข้อมูลใดถึงฐานข้อมูลเลย
+การติดตั้งรอบนี้จึงเป็นการพิสูจน์ว่าเครื่องของมหาวิทยาลัยรันระบบได้ ขั้นต่อไปคือ
+ขอโดเมนกับใบรับรอง (ขั้นที่ 0) แล้วเปลี่ยนเป็น `MODE=domain`

@@ -94,6 +94,35 @@ function checkLayer2() {
   accepts(P.subIfPat(0, 10), 'interface gigabitethernet 0/0.10', 'subIfPat');
   rejects(P.subIfPat(0, 10), 'int g0/0', 'subIfPat needs the subinterface');
 
+  // Three-part ISR 4000 port names, which the SRWE decks use (R1 G0/0/1) and
+  // Laboratory II Lab 3 therefore needs. Both helpers take everything after the
+  // leading '0/', so '0/1' means g0/0/1 — undocumented until now, and the only
+  // thing standing between a correct answer and a wrong-attempt count.
+  accepts(P.ifpat('0/1'), 'int g0/0/1', 'ifpat three-part port');
+  accepts(P.ifpat('0/1'), 'interface gigabitethernet 0/0/1', 'ifpat three-part port');
+  rejects(P.ifpat('0/1'), 'int g0/1', 'ifpat three-part must not match the two-part port');
+  // g0/1 and g0/10 are different ports, and only the end anchor tells them
+  // apart. Mutation-tested: dropping the '$' from ifpat leaves every other
+  // check in this file green and turns this one red.
+  rejects(P.ifpat(1), 'int g0/10', 'ifpat must not match a longer port number');
+  rejects(P.subIfPat('0/1', 1), 'int g0/0/1.10', 'subIfPat must not match a longer subinterface');
+  accepts(P.subIfPat('0/1', 10), 'int g0/0/1.10', 'subIfPat three-part port');
+  accepts(P.subIfPat('0/1', 20), 'interface gig 0/0/1.20', 'subIfPat three-part port');
+  rejects(P.subIfPat('0/1', 10), 'int g0/0/1.20', 'subIfPat pins the subinterface number');
+  rejects(P.subIfPat('0/1', 10), 'int g0/0/1', 'subIfPat three-part needs the subinterface');
+
+  accepts(P.SHOW_IP_INT_BRIEF_PAT, 'show ip interface brief', 'SHOW_IP_INT_BRIEF_PAT');
+  accepts(P.SHOW_IP_INT_BRIEF_PAT, 'sh ip int br', 'SHOW_IP_INT_BRIEF_PAT');
+  accepts(P.SHOW_IP_INT_BRIEF_PAT, 'show ip interfaces brief', 'SHOW_IP_INT_BRIEF_PAT plural');
+  accepts(P.SHOW_IP_INT_BRIEF_PAT, 'do sh ip int br', 'SHOW_IP_INT_BRIEF_PAT from config mode');
+  rejects(P.SHOW_IP_INT_BRIEF_PAT, 'sh ip i br', 'show ip i is ambiguous with show ip igmp');
+  rejects(P.SHOW_IP_INT_BRIEF_PAT, 'sh ip int', 'brief is a different command from show ip interface');
+  rejects(P.SHOW_IP_INT_BRIEF_PAT, 'sh ip route', 'SHOW_IP_INT_BRIEF_PAT');
+  // `show interfaces brief` is a real but different command — it is the ip word
+  // that makes this the router-on-a-stick check. Mutation-tested: making that
+  // word optional turns this case red and nothing else.
+  rejects(P.SHOW_IP_INT_BRIEF_PAT, 'sh int br', 'the ip word is not optional');
+
   accepts(P.ifRangePat('fa', 1, 2), 'int range fa0/1 - 2', 'ifRangePat');
   accepts(P.ifRangePat('fa', 1, 2), 'interface range fastethernet 0/1 - 2', 'ifRangePat');
   accepts(P.ifRangePat('fa', 1, 2), 'int ran fa0/1-2', 'ifRangePat');

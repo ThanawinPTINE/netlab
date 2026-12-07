@@ -169,7 +169,13 @@ export function portChannelIfPat(n: number | string): RegExp {
 }
 /** interface gigabitethernet 0/N.SUB — router-on-a-stick subinterface. The
  *  subinterface number is conventionally the VLAN id but IOS does not require
- *  it, so the two are separate arguments. */
+ *  it, so the two are separate arguments.
+ *
+ *  `n`, here and in ifpat(), is everything after the leading `0/`, not just a
+ *  port number. Laboratory I's routers have two-part names, so it passes '0'
+ *  and '1' for g0/0 and g0/1. The SRWE decks name ISR 4000 ports in three
+ *  parts, so a Laboratory II lab passes '0/1' to mean g0/0/1 — ifpat('0/1')
+ *  and subIfPat('0/1', 10) are how the three-part form is written. */
 export function subIfPat(n: number | string, sub: number | string): RegExp {
   return new RegExp('^' + abbr('interface', 2) + '\\s+' + abbr('gigabitethernet', 1) + '\\s*0\\/' + n + '\\.' + sub + '$', 'i');
 }
@@ -328,6 +334,14 @@ export const SHOW_ETHERCHANNEL_SUMMARY_PAT = new RegExp('^' + DO + abbr('show', 
 export const SHOW_INTERFACES_TRUNK_PAT = new RegExp('^' + DO + abbr('show', 2) + '\\s+' + abbr('interfaces', 2) + '\\s+' + abbr('trunk', 2) + '$', 'i');
 export const SHOW_PORT_SECURITY_PAT = new RegExp('^' + DO + abbr('show', 2) + '\\s+' + abbr('port-security', 1) + '(\\s+.*)?$', 'i');
 export const SHOW_MAC_TABLE_PAT = new RegExp('^' + DO + abbr('show', 2) + '\\s+' + abbr('mac', 3) + '(\\s+' + abbr('address-table', 1) + ')?$', 'i');
+/** show ip interface brief — the router-on-a-stick check: a subinterface that
+ *  never came up, or came up on the wrong address, shows here. `interfaces` is
+ *  spelled with the trailing s so abbr() accepts both IOS spellings; minLen 2
+ *  because `show ip i` is ambiguous with `show ip igmp`. `brief` is required:
+ *  the unabbreviated `show ip interface` prints a screenful per interface and
+ *  is a different command to a student reading the output. */
+export const SHOW_IP_INT_BRIEF_PAT = new RegExp(
+  '^' + DO + abbr('show', 2) + '\\s+ip\\s+' + abbr('interfaces', 2) + '\\s+' + abbr('brief', 1) + '$', 'i');
 
 // ── Terminal keyword lists — shared by isGibberish() and tabComplete() in every
 // lab's terminal component. config-router is deliberately NOT included: RIP/EIGRP/
@@ -359,7 +373,11 @@ export const SWITCH_MODE_KEYWORDS: Record<string, string[]> = {
     'interfaces', 'trunk', 'port-security', 'mac', 'address-table'],
   config: ['vlan', 'spanning-tree', 'mode', 'rapid-pvst', 'pvst', 'root', 'primary', 'secondary',
     'priority', 'ip', 'routing', 'default-gateway', 'domain-lookup', 'dhcp', 'snooping', 'arp', 'inspection',
-    'interface', 'range', 'fastethernet', 'port-channel', 'service', 'password-encryption', 'banner', 'motd',
+    // gigabitethernet belongs here as well as in the base list: a router-on-a-stick
+    // lab is a switching lab that also configures a router, and without the word
+    // `interface g0/0/1.10` is read as gibberish and never counted wrong.
+    'interface', 'range', 'fastethernet', 'gigabitethernet', 'port-channel', 'service',
+    'password-encryption', 'banner', 'motd',
     'line', 'console', 'no', 'exit', 'end', 'do', 'show'],
   'config-if': ['switchport', 'mode', 'access', 'trunk', 'vlan', 'encapsulation', 'dot1q',
     'allowed', 'native', 'port-security', 'maximum', 'mac-address', 'sticky', 'violation',

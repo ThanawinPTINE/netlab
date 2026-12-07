@@ -5,8 +5,9 @@ import TopNav from '../../components/TopNav';
 import './labs.css';
 
 const NETLAB1_TOTAL = 11;
+const NETLAB2_TOTAL = 12;
 
-function useLab1Progress() {
+function useCourseProgress(course: 'netlab1' | 'netlab2', total: number) {
   const { profile, token } = useAuth();
   const [meta, setMeta] = useState('กำลังโหลดความคืบหน้า…');
   const [pct, setPct] = useState<number | null>(null);
@@ -19,7 +20,7 @@ function useLab1Progress() {
       return;
     }
     let cancelled = false;
-    getProgress(studentId, token, 'netlab1')
+    getProgress(studentId, token, course)
       .then((data) => {
         if (cancelled) return;
         const byId: Record<number, (typeof data.labs)[number]> = {};
@@ -28,18 +29,19 @@ function useLab1Progress() {
         });
         let done = 0;
         let firstNotDone: number | null = null;
-        for (let n = 1; n <= NETLAB1_TOTAL; n++) {
+        for (let n = 1; n <= total; n++) {
           const p = byId[n];
-          if (p && p.completed) done++;
+          // counts labs ever finished — see buildLabsFromProgress()
+          if (p && (p.completed_ever ?? p.completed)) done++;
           else if (firstNotDone === null) firstNotDone = n;
         }
-        const percent = Math.round((done / NETLAB1_TOTAL) * 100);
+        const percent = Math.round((done / total) * 100);
         setMeta(
-          done >= NETLAB1_TOTAL
+          done >= total
             ? 'เรียนจบครบทุก Lab แล้ว'
             : done === 0 && !byId[firstNotDone ?? -1]
               ? 'ยังไม่เริ่มเรียน'
-              : `อยู่ระหว่างดำเนินการ Lab ที่ ${firstNotDone} จาก ${NETLAB1_TOTAL}`,
+              : `อยู่ระหว่างดำเนินการ Lab ที่ ${firstNotDone} จาก ${total}`,
         );
         setPct(percent);
       })
@@ -53,13 +55,14 @@ function useLab1Progress() {
     return () => {
       cancelled = true;
     };
-  }, [profile, token]);
+  }, [profile, token, course, total]);
 
   return { meta, pct };
 }
 
 function LabsInner() {
-  const { meta, pct } = useLab1Progress();
+  const lab1 = useCourseProgress('netlab1', NETLAB1_TOTAL);
+  const lab2 = useCourseProgress('netlab2', NETLAB2_TOTAL);
 
   return (
     <>
@@ -100,32 +103,44 @@ function LabsInner() {
               </div>
               <div className="road-meta">
                 <span>ประกอบด้วย 11 Lab ปฏิบัติการ</span>
-                <span>{meta}</span>
+                <span>{lab1.meta}</span>
               </div>
               <div className="road-progress">
                 <div className="pbar">
-                  <div className="pbar-fill" style={{ width: `${pct ?? 0}%` }} />
+                  <div className="pbar-fill" style={{ width: `${lab1.pct ?? 0}%` }} />
                 </div>
-                <span>{pct === null ? '–' : `${pct}%`}</span>
+                <span>{lab1.pct === null ? '–' : `${lab1.pct}%`}</span>
               </div>
               <span className="btn-primary">เข้าสู่รายวิชา →</span>
             </a>
           </div>
 
-          <div className="road-step locked">
-            <div className="road-card locked">
+          <div className="road-step active">
+            <a className="road-card clickable" href="/course2.html">
               <div className="road-card-top">
-                <div className="road-num">–</div>
+                <div className="road-num">2</div>
                 <div className="road-tags">
+                  <span className="badge">Self-Paced</span>
                   <span className="badge">ปีที่ 2</span>
                 </div>
               </div>
               <div className="road-title">Network Engineering Laboratory II</div>
-              <div className="road-desc">จะปลดล็อกภายหลังจากสำเร็จการศึกษารายวิชา Network Engineering Laboratory I ครบถ้วนทุก Lab ปฏิบัติการ</div>
-              <div className="road-meta">
-                <span>รอปลดล็อก</span>
+              <div className="road-desc">
+                การฝึกปฏิบัติการระดับ Switching และ WAN ต่อยอดจากรายวิชาปฏิบัติการ 1 ครอบคลุม Switch Concept, VLAN และ Inter-VLAN Routing, Spanning Tree
+                Protocol, EtherChannel, Switch Security, WAN และ PPP, Access Control List, DHCP, NAT, HSRP และ MPLS
               </div>
-            </div>
+              <div className="road-meta">
+                <span>ประกอบด้วย 12 Lab ปฏิบัติการ</span>
+                <span>{lab2.meta}</span>
+              </div>
+              <div className="road-progress">
+                <div className="pbar">
+                  <div className="pbar-fill" style={{ width: `${lab2.pct ?? 0}%` }} />
+                </div>
+                <span>{lab2.pct === null ? '–' : `${lab2.pct}%`}</span>
+              </div>
+              <span className="btn-primary">เข้าสู่รายวิชา →</span>
+            </a>
           </div>
         </div>
       </div>

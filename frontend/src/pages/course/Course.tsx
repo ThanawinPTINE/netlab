@@ -6,37 +6,49 @@ import ThemeToggle from '../../components/ThemeToggle';
 import AuthNav from '../../components/AuthNav';
 import './course.css';
 
-function useCourseLabs(): { labs: LabWithStatus[]; guest: boolean } {
+function useCourseLabs(course: CourseId): { labs: LabWithStatus[]; guest: boolean } {
   const { profile, token } = useAuth();
   // A guest has no progress row, so nothing can ever unlock for them and a
   // reload sends them back to square one. Open every lab instead.
   const guest = isGuestProfile(profile);
-  const [labs, setLabs] = useState<LabWithStatus[]>(() => buildLabsFromProgress([], { unlockAll: guest }));
+  const [labs, setLabs] = useState<LabWithStatus[]>(() => buildLabsFromProgress([], { unlockAll: guest, course }));
 
   useEffect(() => {
     const studentId = profile && 'studentId' in profile ? profile.studentId : null;
     if (!studentId || !token) {
-      setLabs(buildLabsFromProgress([], { unlockAll: guest }));
+      setLabs(buildLabsFromProgress([], { unlockAll: guest, course }));
       return;
     }
     let cancelled = false;
-    getProgress(studentId, token)
+    // The course id is passed to the request as well, not only to the builder:
+    // asking for every course and filtering client-side would hand Lab II's
+    // page Lab I's rows to discard, and the two share lab numbers.
+    getProgress(studentId, token, course)
       .then((data) => {
-        if (!cancelled) setLabs(buildLabsFromProgress(data.labs));
+        if (!cancelled) setLabs(buildLabsFromProgress(data.labs, { course }));
       })
       .catch(() => {
-        if (!cancelled) setLabs(buildLabsFromProgress([], { unlockAll: guest }));
+        if (!cancelled) setLabs(buildLabsFromProgress([], { unlockAll: guest, course }));
       });
     return () => {
       cancelled = true;
     };
-  }, [profile, token, guest]);
+  }, [profile, token, guest, course]);
 
   return { labs, guest };
 }
 
-function CourseInner() {
-  const { labs, guest } = useCourseLabs();
+export type CourseId = 'netlab1' | 'netlab2';
+
+export interface CourseViewProps {
+  course: CourseId;
+  /** Breadcrumb + hero title, e.g. "Network Engineering Laboratory II" */
+  courseTitle: string;
+  courseDesc: string;
+}
+
+function CourseInner({ course, courseTitle, courseDesc }: CourseViewProps) {
+  const { labs, guest } = useCourseLabs(course);
   const total = labs.length;
   const done = labs.filter((l) => l.status === 'done').length;
   const pct = total ? Math.round((done / total) * 100) : 0;
@@ -54,7 +66,7 @@ function CourseInner() {
           Lab
         </a>
         <span className="crumb-sep">›</span>
-        <span className="crumb current">Network Engineering Laboratory I</span>
+        <span className="crumb current">{courseTitle}</span>
         <div className="topbar-right">
           <div id="authSlot">
             <AuthNav />
@@ -71,11 +83,8 @@ function CourseInner() {
         </div>
         <div className="overview">
           <span className="ov-tag">รายวิชาปฏิบัติการ</span>
-          <h1 className="ov-title">Network Engineering Laboratory I</h1>
-          <div className="ov-desc">
-            การฝึกปฏิบัติการ การรับส่งสารสนเทศ การสื่อสารข้อมูล การกำหนดค่าต่าง ๆ ให้กับอุปกรณ์เราเตอร์ การกำหนดค่าโปรโตคอลเลือกเส้นทาง ได้แก่ Static
-            route default route rip ospf eigrp เรื่องอื่น ๆ ที่สัมพันธ์กับเนื้อหาวิชาทางด้านเทคโนโลยีเครือข่าย
-          </div>
+          <h1 className="ov-title">{courseTitle}</h1>
+          <div className="ov-desc">{courseDesc}</div>
           <div className="ov-actions">
             {active ? (
               <>
@@ -123,7 +132,7 @@ function CourseInner() {
             const icon = l.status === 'done' ? '✓' : l.status === 'locked' ? '–' : l.n;
             const clickable = (l.status === 'done' || l.status === 'active') && l.href;
             const cardClass = `road-card${clickable ? ' clickable' : ''}${l.status === 'locked' ? ' locked' : ''}`;
-            const sub = l.status === 'locked' ? `ปลดล็อกหลังเรียน Lab ${l.n - 1} จบ` : 'Network Engineering Laboratory I';
+            const sub = l.status === 'locked' ? `ปลดล็อกหลังเรียน Lab ${l.n - 1} จบ` : courseTitle;
             const inner = (
               <>
                 <div className="road-info">
@@ -173,10 +182,10 @@ function LockedNotice() {
   );
 }
 
-export default function Course() {
+export default function Course(props: CourseViewProps) {
   return (
     <RequireAuth>
-      <CourseInner />
+      <CourseInner {...props} />
     </RequireAuth>
   );
 }

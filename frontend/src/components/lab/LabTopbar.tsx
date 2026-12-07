@@ -8,11 +8,15 @@ export interface LabTopbarProps {
   aiStatusText: string;
   onToggleSidebar: () => void;
   onToggleChat: () => void;
+  /** Which course the breadcrumb points back to. Laboratory II labs pass
+   *  'netlab2' so the crumb does not send a Lab II student to Lab I's roadmap. */
+  courseId?: 'netlab1' | 'netlab2';
 }
 
 /** Topbar shared by every lab page: breadcrumb, AI status pill, auth, theme,
  * and the two mobile panel toggles. Styling comes from the page's own CSS. */
-export default function LabTopbar({ labNumberBadge, breadcrumbChapter, aiOnline, aiStatusText, onToggleSidebar, onToggleChat }: LabTopbarProps) {
+export default function LabTopbar({ labNumberBadge, breadcrumbChapter, aiOnline, aiStatusText, onToggleSidebar, onToggleChat, courseId = 'netlab1' }: LabTopbarProps) {
+  const lab2 = courseId === 'netlab2';
   return (
     <>
       {/* A lab swaps between pre-test, lesson and summary views, so no visible
@@ -33,8 +37,8 @@ export default function LabTopbar({ labNumberBadge, breadcrumbChapter, aiOnline,
         Lab
       </a>
       <span className="crumb-sep">{'›'}</span>
-      <a className="crumb" href="/course.html">
-        Network Eng. Lab I
+      <a className="crumb" href={lab2 ? '/course2.html' : '/course.html'}>
+        {lab2 ? 'Network Eng. Lab II' : 'Network Eng. Lab I'}
       </a>
       <span className="crumb-sep">{'›'}</span>
       <span className="chapter-badge">{labNumberBadge}</span>

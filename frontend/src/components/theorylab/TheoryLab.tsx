@@ -30,6 +30,11 @@ export interface TheoryLabProps {
   nextLabHref: string;
   /** AI system prompt up to (not including) the per-request "Current: ..." line */
   systemPromptPrefix: string;
+  /** Which course's rows this lab reads and writes. `progress` is keyed
+   *  (student_id, course_id, lab_id, difficulty), so leaving this at the
+   *  default would make Laboratory II's Lab 1 overwrite Laboratory I's Lab 1:
+   *  same lab_id, same student. Laboratory II pages pass 'netlab2'. */
+  courseId?: 'netlab1' | 'netlab2';
 }
 
 interface AppState {
@@ -63,6 +68,10 @@ const WRONG_BEFORE_REREAD = 3;
 /** How long the step stays shut. Long enough to actually re-read the lesson
  *  rather than bounce straight back. */
 const REREAD_MS = 5 * 60 * 1000;
+/** The lockout is off under `npm run dev` so content can be checked by answering
+ *  wrong on purpose without waiting. A production build always has it on. Set
+ *  VITE_REREAD_LOCK=1 in frontend/.env.local to test the lockout itself in dev. */
+const REREAD_ON = !import.meta.env.DEV || import.meta.env.VITE_REREAD_LOCK === '1';
 
 const cooldownKey = (labId: number, stepId: number | string) =>
   `netlab-reread-${labId}-${stepId}`;
@@ -70,6 +79,8 @@ const cooldownKey = (labId: number, stepId: number | string) =>
 /** Deadline for a step, or 0. Kept in localStorage so a reload does not clear
  *  it; a cleared browser store bypasses it, as with any client-side gate. */
 function cooldownUntil(labId: number, stepId: number | string): number {
+  // Off: also ignore any deadline already stored from an earlier wrong streak.
+  if (!REREAD_ON) return 0;
   try {
     const v = Number(localStorage.getItem(cooldownKey(labId, stepId)) || 0);
     return Number.isFinite(v) && v > Date.now() ? v : 0;
@@ -95,11 +106,12 @@ export function formatRemaining(ms: number): string {
 }
 
 function TheoryLabInner(props: TheoryLabProps) {
-  const { labId, labNumberBadge, breadcrumbChapter, docTitle, steps, welcomeMsg, completeTitle, completeSub, completeChatSummary, nextLabHref, systemPromptPrefix } =
+  const { labId, labNumberBadge, breadcrumbChapter, docTitle, steps, welcomeMsg, completeTitle, completeSub, completeChatSummary, nextLabHref, systemPromptPrefix, courseId = 'netlab1' } =
     props;
   const { profile, token } = useAuth();
   const studentId = profile && 'studentId' in profile ? profile.studentId : null;
-  const { aiOnline, aiStatusText, modelTag } = useAiHealth();
+  // A guest has no token, so /chat refuses them — the pill must say so.
+  const { aiOnline, aiStatusText, modelTag } = useAiHealth(!!token);
 
   // Kept as a ref (mutated then re-rendered via bump) for the same reason as
   // ConfigLab: handlers read-after-write within one event.
@@ -222,6 +234,7 @@ function TheoryLabInner(props: TheoryLabProps) {
         max_tokens: 150,
         token: studentId ? token : null,
         labId,
+        courseId,
       });
       setIsTyping(false);
       addMsg('ai', res.content || 'ขออภัยครับ');
@@ -243,7 +256,7 @@ function TheoryLabInner(props: TheoryLabProps) {
       token,
       studentId,
       labId,
-      courseId: 'netlab1',
+      courseId,
       stepsDone: a.stepsDone.length,
       totalSteps: steps.length,
       wrongDelta: a.wrongSinceSave,
@@ -279,7 +292,7 @@ function TheoryLabInner(props: TheoryLabProps) {
         token,
         studentId,
         labId,
-        courseId: 'netlab1',
+        courseId,
         stepsDone: a.stepsDone.length,
         totalSteps: steps.length,
         wrongDelta: a.wrongSinceSave,
@@ -299,12 +312,14 @@ function TheoryLabInner(props: TheoryLabProps) {
       if (!studentId || !token) return;
       let row;
       try {
-        const data = await apiGetProgress(studentId, token, 'netlab1');
+        const data = await apiGetProgress(studentId, token, courseId);
         // The Roadmap greys out a locked lab; nothing stopped anyone opening it
         // by URL. Same rule, same data, no extra request.
-        const mine = buildLabsFromProgress(data.labs || []).find((l) => l.n === labId);
+        const mine = buildLabsFromProgress(data.labs || [], { course: courseId }).find((l) => l.n === labId);
         if (mine?.status === 'locked') {
-          window.location.replace('/course.html?locked=' + labId);
+          window.location.replace(
+            (courseId === 'netlab2' ? '/course2.html' : '/course.html') + '?locked=' + labId,
+          );
           return;
         }
         row = (data.labs || []).find((r) => r.lab_id === labId);
@@ -418,7 +433,7 @@ function TheoryLabInner(props: TheoryLabProps) {
         token,
         studentId,
         labId,
-        courseId: 'netlab1',
+        courseId,
         stepsDone: 0,
         totalSteps: steps.length,
         wrongDelta: 0,
@@ -442,7 +457,7 @@ function TheoryLabInner(props: TheoryLabProps) {
       // Every graded view reports failures through here, so one check covers
       // mcq, drag-drop, wireorder, calc, quiz and the end-of-chapter review.
       const s = steps[appRef.current.step - 1];
-      if (s && isTest(s) && w >= WRONG_BEFORE_REREAD && !isDone(s)) {
+      if (REREAD_ON && s && isTest(s) && w >= WRONG_BEFORE_REREAD && !isDone(s)) {
         startCooldown(labId, s.id);
         setRereadFor(s);
         appRef.current.wrong = 0;
@@ -477,7 +492,7 @@ function TheoryLabInner(props: TheoryLabProps) {
           items={itemsOf(cur)}
           ctx={ctx}
           onScore={(ok, total) => {
-            if (studentId && token) apiSaveQuizScore({ token, labId, quizKey: `${cur.type}_${cur.id}`, score: ok, maxScore: total }).catch(() => {});
+            if (studentId && token) apiSaveQuizScore({ token, labId, courseId, quizKey: `${cur.type}_${cur.id}`, score: ok, maxScore: total }).catch(() => {});
           }}
         />
       );
@@ -496,6 +511,7 @@ function TheoryLabInner(props: TheoryLabProps) {
     <>
       <a className="skip-link" href="#main">ข้ามไปเนื้อหาหลัก</a>
       <LabTopbar
+        courseId={courseId}
         labNumberBadge={labNumberBadge}
         breadcrumbChapter={breadcrumbChapter}
         aiOnline={aiOnline}

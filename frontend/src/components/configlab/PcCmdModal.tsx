@@ -6,11 +6,21 @@ export interface PcCmdModalProps {
   pcId: string | null;
   sub: string;
   screen: TermLine[];
+  /** Same reason as PcConfigModal: the hint panel and the chat are both behind
+   *  this dialog, so the reveal has to live in here. */
+  wrong: number;
+  hintText: string;
+  canReveal: boolean;
+  answer: string | null;
+  onReveal: () => void;
   onClose: () => void;
   onKeyDown: (e: React.KeyboardEvent<HTMLInputElement>) => void;
 }
 
-const PcCmdModal = forwardRef<HTMLInputElement, PcCmdModalProps>(function PcCmdModal({ open, pcId, sub, screen, onClose, onKeyDown }, ref) {
+const PcCmdModal = forwardRef<HTMLInputElement, PcCmdModalProps>(function PcCmdModal(
+  { open, pcId, sub, screen, wrong, hintText, canReveal, answer, onReveal, onClose, onKeyDown },
+  ref,
+) {
   const screenRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -19,12 +29,8 @@ const PcCmdModal = forwardRef<HTMLInputElement, PcCmdModalProps>(function PcCmdM
   }, [screen]);
 
   return (
-    <div
-      className={'pc-modal-backdrop' + (open ? ' show' : '')}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
+    // No click-to-dismiss — see PcConfigModal. ปิด below is the way out.
+    <div className={'pc-modal-backdrop' + (open ? ' show' : '')}>
       <div className="pc-modal pc-cmd-modal" role="dialog" aria-labelledby="pcCmdTitle">
         <div className="pc-modal-title" id="pcCmdTitle">
           {pcId ? `${pcId} — Command Prompt` : 'Command Prompt'}
@@ -45,6 +51,19 @@ const PcCmdModal = forwardRef<HTMLInputElement, PcCmdModalProps>(function PcCmdM
           <span className="pc-cmd-prompt">{'C:\\Users\\Student>'}</span>
           <input ref={ref} className="pc-cmd-input" autoComplete="off" spellCheck={false} onKeyDown={onKeyDown} />
         </div>
+        {wrong > 0 && (
+          <div className="pc-modal-hint">
+            <div className="pc-modal-hint-title">Hint (ผิด {wrong} ครั้ง)</div>
+            <div className="pc-modal-hint-text">{hintText}</div>
+            {answer ? (
+              <div className="pc-modal-answer">{answer}</div>
+            ) : canReveal ? (
+              <button className="pc-modal-answer-btn" type="button" onClick={onReveal}>
+                แสดงเฉลย
+              </button>
+            ) : null}
+          </div>
+        )}
         <div className="pc-modal-actions">
           <button className="btn-skip2" onClick={onClose}>
             ปิด

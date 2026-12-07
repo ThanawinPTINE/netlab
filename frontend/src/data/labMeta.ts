@@ -29,6 +29,36 @@ export const LAB_BUILT: Record<number, boolean> = {
 
 export const COURSE_ID = 'netlab1';
 
+/* ── Network Engineering Laboratory II (semester 2) ──
+   A second course, not more labs on the first one: `progress` is keyed by
+   course_id, so Lab II's "Lab 1" and Lab I's "Lab 1" are separate rows and
+   neither percentage can swallow the other. The 12 labs and their order come
+   from the ทก01 proposal, §2.3 "ภาคเรียนที่ 2". */
+export const COURSE2_ID = 'netlab2';
+
+export const LAB2_META: LabMeta[] = [
+  { n: 1, title: 'Switching Concepts', href: '/labnetwork2/lab01-switch-concept/lab1.html' },
+  { n: 2, title: 'Basic Switch Configuration', href: '/labnetwork2/lab02-basic-switch/lab2.html' },
+  { n: 3, title: 'VLAN และ Inter-VLAN Routing', href: '/labnetwork2/lab03-vlan/lab3.html' },
+  { n: 4, title: 'Spanning Tree Protocol (STP)', href: '/labnetwork2/lab04-stp/lab4.html' },
+  { n: 5, title: 'EtherChannel', href: '/labnetwork2/lab05-etherchannel/lab5.html' },
+  { n: 6, title: 'Switch Security Configuration', href: '/labnetwork2/lab06-switch-security/lab6.html' },
+  { n: 7, title: 'WAN และ PPP', href: '/labnetwork2/lab07-wan-ppp/lab7.html' },
+  { n: 8, title: 'Access Control List (ACL)', href: '/labnetwork2/lab08-acl/lab8.html' },
+  { n: 9, title: 'DHCP', href: '/labnetwork2/lab09-dhcp/lab9.html' },
+  { n: 10, title: 'NAT', href: '/labnetwork2/lab10-nat/lab10.html' },
+  { n: 11, title: 'HSRP', href: '/labnetwork2/lab11-hsrp/lab11.html' },
+  { n: 12, title: 'MPLS', href: '/labnetwork2/lab12-mpls/lab12.html' },
+];
+
+// Same rule as LAB_BUILT: a lab with no page yet stays locked and is transparent
+// to the unlock queue, so Lab 3 is not stuck waiting on a Lab 2 that cannot be
+// opened. Flip each one the day its page ships.
+export const LAB2_BUILT: Record<number, boolean> = {
+  1: true, 2: true,
+  3: false, 4: false, 5: false, 6: false, 7: false, 8: false, 9: false, 10: false, 11: false, 12: false,
+};
+
 export type LabStatus = 'done' | 'active' | 'locked';
 
 export interface LabWithStatus extends LabMeta {
@@ -49,25 +79,37 @@ export const STATUS_LABEL: Record<LabStatus, string> = {
  * page are "transparent" — they don't block the unlock queue, so Lab 5 isn't
  * stuck locked just because some earlier lab has no page yet. */
 export function buildLabsFromProgress(
-  rows: { course_id?: string; lab_id: number; completed: number; steps_done: number; total_steps: number; time_spent_sec: number; wrong_count: number }[],
+  rows: { course_id?: string; lab_id: number; completed: number; completed_ever?: number; steps_done: number; total_steps: number; time_spent_sec: number; wrong_count: number }[],
   /** `unlockAll` drops the sequence requirement — every lab with a page is open.
    * It is for guests, who have no progress row to earn an unlock with: their
    * work is never saved, so a reload would otherwise put them back at Lab 1 with
    * everything else greyed out, and the sequence it is enforcing does not exist
-   * for them in the first place. Signed-in students never pass it. */
-  opts: { unlockAll?: boolean } = {},
+   * for them in the first place. Signed-in students never pass it.
+   *
+   * `course` picks which catalog to build. It defaults to Laboratory I so every
+   * existing call site keeps working; Laboratory II passes its own. The
+   * `course_id` filter below uses it too — without that, a Lab II row would be
+   * read as a Lab I row of the same number and unlock the wrong lab. */
+  opts: { unlockAll?: boolean; course?: 'netlab1' | 'netlab2' } = {},
 ): LabWithStatus[] {
+  const courseId = opts.course === COURSE2_ID ? COURSE2_ID : COURSE_ID;
+  const meta2 = courseId === COURSE2_ID;
+  const metaList = meta2 ? LAB2_META : LAB_META;
+  const built = meta2 ? LAB2_BUILT : LAB_BUILT;
   const byId: Record<number, (typeof rows)[number]> = {};
   (rows || []).forEach((r) => {
-    if (!r.course_id || r.course_id === COURSE_ID) byId[r.lab_id] = r;
+    if (!r.course_id || r.course_id === courseId) byId[r.lab_id] = r;
   });
   let unlockedSoFar = true;
-  return LAB_META.map((meta) => {
+  return metaList.map((meta) => {
     const p = byId[meta.n];
-    const done = !!(p && p.completed);
+    // `completed_ever`, not `completed`: restarting a finished lab clears the
+    // latter, and reading it here locked every later lab and zeroed the
+    // percentage the moment a student reopened Lab 1 to revise.
+    const done = !!(p && (p.completed_ever ?? p.completed));
     const started = !!(p && p.steps_done > 0);
     let status: LabStatus = 'locked';
-    if (!LAB_BUILT[meta.n]) {
+    if (!built[meta.n]) {
       status = 'locked';
     } else if (opts.unlockAll) {
       status = done ? 'done' : 'active';

@@ -25,3 +25,6 @@ __pycache__/
 ~$*
 Thumbs.db
 desktop.ini
+
+# log ของ cloudflare quick tunnel ตอนเปิดให้เพื่อนเข้ามาลอง — ของเครื่องใครเครื่องมัน
+.cf-tunnel.log

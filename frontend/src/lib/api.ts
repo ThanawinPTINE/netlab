@@ -131,7 +131,12 @@ export interface ProgressRow {
   wrong_count: number;
   hints_used: number;
   time_spent_sec: number;
-  completed: number; // 0 | 1, as returned by SQLite
+  completed: number; // 0 | 1 — whether the CURRENT attempt is finished
+  /** 0 | 1 — whether this lab was ever finished. Sticky: restarting a lab
+   *  clears `completed` but never this, so revising cannot revoke an unlock
+   *  or drop the overall percentage. Optional only for a server predating
+   *  the column. */
+  completed_ever?: number;
   updated_at: string;
 }
 
@@ -194,7 +199,9 @@ export interface ChatRequestPayload {
   system?: string;
   max_tokens?: number;
   task_type?: 'hint' | 'explain' | 'chat';
-  token?: string | null; // session token — omit/null for guest chat (still works, just unattributed)
+  /** Session token. /chat REQUIRES one — a null token is refused with 401,
+   *  it does not fall back to an unattributed guest chat. */
+  token?: string | null;
   labId?: number;
   courseId?: string;
 }

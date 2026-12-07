@@ -142,8 +142,14 @@ export default function Pretest({
                         text = '→ ' + mp.lv;
                       }
                       return (
-                        <div key={ti} className={cls.join(' ')} {...clickable(!checked && (() => onDropDdTarget(qi, ti)))}>
-                          {text}
+                        <div
+                          key={ti}
+                          className={cls.join(' ')}
+                          title={!checked && mp && !ddSel ? 'คลิกเพื่อยกเลิกคู่นี้' : undefined}
+                          {...clickable(!checked && (() => onDropDdTarget(qi, ti)))}
+                        >
+                          <span className="dd-target-text">{text}</span>
+                          {!checked && mp && <span className="dd-undo" aria-hidden="true">✕</span>}
                         </div>
                       );
                     })}

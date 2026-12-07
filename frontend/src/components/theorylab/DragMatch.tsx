@@ -87,8 +87,22 @@ export default function DragMatch({ pairs, leftOrder, state, onChange, locked }:
     else onChange({ ...state, sel: { pi, lv } });
   }
 
+  /** Take a placed-but-ungraded item back off its target, returning both to
+   *  their starting look. Graded-correct (filled) targets stay put. */
+  function unplace(ti: number) {
+    const assign = { ...state.assign };
+    delete assign[ti];
+    onChange({ ...state, sel: null, assign });
+  }
+
   function drop(ti: number, sel = state.sel) {
-    if (locked || !sel || state.filled[ti]) return;
+    if (locked || state.filled[ti]) return;
+    // Clicking a target that already holds an item, with nothing picked up,
+    // means "undo this one".
+    if (!sel) {
+      if (state.assign[ti] && state.wrong[ti] === undefined) unplace(ti);
+      return;
+    }
     const assign: Record<number, MatchAssign> = {};
     Object.keys(state.assign).forEach((k) => {
       const t = Number(k);
@@ -158,6 +172,7 @@ export default function DragMatch({ pairs, leftOrder, state, onChange, locked }:
               cls.push('pending');
               text = '→ ' + a.lv;
             }
+            const undoable = !locked && !!a && !state.filled[ti] && state.wrong[ti] === undefined;
             if (overTi === ti && !state.filled[ti]) cls.push('drag-over');
             return (
               <div
@@ -176,8 +191,10 @@ export default function DragMatch({ pairs, leftOrder, state, onChange, locked }:
                   drop(ti);
                 }}
                 onClick={() => drop(ti)}
+                title={undoable && !state.sel ? 'คลิกเพื่อยกเลิกคู่นี้' : undefined}
               >
-                {text}
+                <span className="dd-target-text">{text}</span>
+                {undoable && <span className="dd-undo" aria-hidden="true">✕</span>}
               </div>
             );
           })}

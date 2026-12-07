@@ -11,6 +11,13 @@ const resolve = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 export default defineConfig({
   plugins: [react()],
   server: {
+    // Vite refuses requests whose Host header it does not recognise (DNS-rebinding
+    // protection), which blocks the tunnel hostname used to let a classmate sign in
+    // with their real Google account: Google rejects a raw LAN IP as an authorized
+    // JavaScript origin (plain http and IP literals are allowed for localhost only),
+    // so the only way to a real login without a server is an https tunnel. Scoped to
+    // the tunnel providers rather than `true`, which would accept any Host at all.
+    allowedHosts: ['.trycloudflare.com', '.ngrok-free.app', '.ngrok.io', '.loca.lt'],
     // Forward API calls to the FastAPI backend during dev, same split
     // lib/api.ts's API_BASE already encodes for non-dev deployments.
     proxy: {
@@ -37,6 +44,10 @@ export default defineConfig({
         lab9: resolve('./labnetwork1/lab09-ospf/lab9.html'),
         lab10: resolve('./labnetwork1/lab10-redistribution/lab10.html'),
         lab11: resolve('./labnetwork1/lab11-bgp/lab11.html'),
+        // ── Network Engineering Laboratory II (semester 2) ──
+        course2: resolve('./course2.html'),
+        n2lab1: resolve('./labnetwork2/lab01-switch-concept/lab1.html'),
+        n2lab2: resolve('./labnetwork2/lab02-basic-switch/lab2.html'),
       },
     },
   },

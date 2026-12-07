@@ -49,7 +49,10 @@ export type Step = RegularStep | PcConfigStep | PcPingStep;
 export interface TopoNode {
   id: string;
   x: number;
-  role: 'host' | 'router';
+  /** 'switch' is drawn as a rounded rectangle and behaves like a router
+   *  everywhere else: it is a network device, not something the student clicks
+   *  to open a PC dialog. Only 'host' is clickable. */
+  role: 'host' | 'router' | 'switch';
 }
 
 export interface TopoLink {

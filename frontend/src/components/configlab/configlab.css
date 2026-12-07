@@ -91,6 +91,9 @@ body{font-size:var(--step-base);height:100vh;display:flex;flex-direction:column;
 .dd-target.pending{border-style:solid;border-color:var(--cyan-d);background:rgba(61,139,255,.06);color:var(--cyan)}
 .dd-target.filled{border-style:solid;border-color:var(--green);background:var(--green-l);color:var(--green)}
 .dd-target.wrong-m{border-color:var(--red);background:var(--red-l)}
+.dd-target-text{min-width:0}
+.dd-undo{margin-left:auto;padding-left:10px;font-size:var(--step-xs);opacity:.65;flex-shrink:0}
+.dd-target:hover .dd-undo{opacity:1}
 .pretest-actions{display:flex;align-items:center;gap:var(--space-3);margin-top:var(--space-4);padding-bottom:var(--space-5)}
 .btn-check{padding:8px 20px;border-radius:8px;background:var(--cyan);color:var(--btn-text);border:none;cursor:pointer;font-size:var(--step-base);font-weight:700}
 .btn-check:focus-visible,.btn-skip2:focus-visible,.btn-go-lab:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
@@ -144,9 +147,18 @@ body{font-size:var(--step-base);height:100vh;display:flex;flex-direction:column;
 .complete-reopen-chip.show{display:inline-block}
 .next-lab-chip{font-size:var(--step-sm);padding:4px 11px;border-radius:7px;font-weight:600;background:var(--green);color:var(--btn-text);border:1px solid var(--green);cursor:pointer;display:none}
 .next-lab-chip.show{display:inline-block}
-.pc-modal-backdrop{display:none;position:fixed;inset:0;background:var(--overlay);z-index:50;align-items:center;justify-content:center}
+/* The PC dialogs are deliberately NOT modal. They used to dim and cover the
+   whole page, which hid the one thing a stuck student wants open beside them —
+   the AI chat — and the terminal output above it. No dimming, and the backdrop
+   passes clicks through (`pointer-events:none`, re-enabled on the dialog
+   itself), so the page behind stays readable and usable while the dialog is up.
+   Click-outside-to-close goes with it; both dialogs have their own ยกเลิก/ปิด
+   button, which is how the rest of this app dismisses things anyway.
+   `left`/`right` keep the dialog inside the centre column of the
+   `290px 1fr 440px` grid so it never lands on top of the chat. */
+.pc-modal-backdrop{display:none;position:fixed;top:0;bottom:0;left:290px;right:440px;background:transparent;pointer-events:none;z-index:50;align-items:center;justify-content:center}
 .pc-modal-backdrop.show{display:flex}
-.pc-modal{background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:var(--space-6);width:340px;max-width:90vw;box-shadow:0 12px 40px rgba(0,0,0,.5)}
+.pc-modal{pointer-events:auto;background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:var(--space-6);width:340px;max-width:90vw;box-shadow:0 12px 40px rgba(0,0,0,.5)}
 .pc-modal-title{font-size:var(--step-lg);font-weight:700;letter-spacing:-0.01em;margin-bottom:4px}
 .pc-modal-sub{font-size:var(--step-xs);color:var(--text3);margin-bottom:var(--space-2)}
 /* The field placeholders show the shape of an address, not a value — the
@@ -161,6 +173,14 @@ body{font-size:var(--step-base);height:100vh;display:flex;flex-direction:column;
 .pc-field-input.err{border-color:var(--red)}
 .pc-modal-err{min-height:18px;font-size:var(--step-xs);color:var(--red);margin-top:var(--space-3)}
 .pc-modal-actions{display:flex;justify-content:flex-end;gap:var(--space-2);margin-top:var(--space-2)}
+/* The hint and its reveal, repeated inside the PC dialogs. The terminal shows
+   both below itself, where this dialog covers them. */
+.pc-modal-hint{margin-top:var(--space-3);padding:var(--space-3);border-radius:8px;background:var(--amber-l);border:1px solid var(--amber-wash)}
+.pc-modal-hint-title{font-size:var(--step-xs);font-weight:700;color:var(--amber);margin-bottom:4px}
+.pc-modal-hint-text{font-size:var(--step-xs);color:var(--text2);line-height:1.55;white-space:pre-wrap}
+.pc-modal-answer{margin-top:var(--space-2);padding:var(--space-2);border-radius:6px;background:var(--panel2);border:1px solid var(--border);font-family:var(--mono);font-size:var(--step-xs);color:var(--text);white-space:pre-wrap}
+.pc-modal-answer-btn{margin-top:var(--space-2);padding:5px 9px;border-radius:5px;background:var(--red-l);color:var(--red);border:1px solid var(--red);cursor:pointer;font-size:var(--step-xs);width:100%}
+.pc-modal-answer-btn:focus-visible{outline:2px solid var(--red);outline-offset:2px}
 .pc-cmd-modal{width:520px}
 .pc-cmd-screen{background:#0c0c0c;color:#e8e8e8;font-family:var(--mono);font-size:14.5px;line-height:1.5;border-radius:6px 6px 0 0;padding:10px 12px;height:220px;overflow-y:auto;white-space:pre-wrap;word-break:break-all;margin-top:var(--space-2)}
 .pc-cmd-screen .pc-cmd-err{color:#ff6b6b}
@@ -225,6 +245,8 @@ body{font-size:var(--step-base);height:100vh;display:flex;flex-direction:column;
 @media (max-width:1180px){
   .main{grid-template-columns:230px 1fr 340px}
   .bub{max-width:260px}
+  /* follows the grid above, so the dialog still clears the chat column */
+  .pc-modal-backdrop{left:230px;right:340px}
 }
 
 /* ── Mobile: ≤900px ── สลับเป็น layout ซ้อนทับ (overlay) ── */
@@ -263,4 +285,11 @@ body{font-size:var(--step-base);height:100vh;display:flex;flex-direction:column;
   .topbar>span:first-child{font-size:14px}
   .q-card{padding:12px}
   .pretest-title{font-size:15px}
+}
+
+/* Mobile: the three-column grid collapses to one and the sidebar/chat become
+   drawers, so there is no chat column left to keep clear. Placed at the end of
+   the file so it wins over the desktop offsets above. */
+@media (max-width:900px){
+  .pc-modal-backdrop{left:0;right:0}
 }

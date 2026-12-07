@@ -175,7 +175,7 @@ export function CheckpointView({ step, ctx }: { step: TheoryStep; ctx: StepCtx }
         <div className="q-card">
           <div className="q-num">{step.final ? 'ทบทวนท้ายบท — Drag & Drop' : 'Checkpoint — Drag & Drop'}</div>
           <div className="q-text">{step.q}</div>
-          <div className="dd-hint">ลากข้อความจากคอลัมน์ซ้ายไปวางบนคู่ที่ถูกต้องทางขวา (หรือจะคลิกเลือกแล้วคลิกช่องปลายทางก็ได้)</div>
+          <div className="dd-hint">ลากข้อความจากคอลัมน์ซ้ายไปวางบนคู่ที่ถูกต้องทางขวา (หรือจะคลิกเลือกแล้วคลิกช่องปลายทางก็ได้) วางผิดช่องให้คลิกช่องนั้นอีกครั้งเพื่อยกเลิก</div>
           <DragMatch pairs={pairs} leftOrder={leftOrder} state={match} onChange={setMatch} locked={ctx.reviewMode || passed} />
           <Feedback fb={fb} />
           <Actions ctx={ctx} passed={passed}>
@@ -538,7 +538,7 @@ export function ReviewView({
 
               {!isMcq(it) && it.dragdrop && (
                 <>
-                  <div className="dd-hint">ลากข้อความจากซ้ายไปวางบนคู่ที่ถูกต้องทางขวา (หรือคลิกเลือกแล้วคลิกช่องปลายทาง)</div>
+                  <div className="dd-hint">ลากข้อความจากซ้ายไปวางบนคู่ที่ถูกต้องทางขวา (หรือคลิกเลือกแล้วคลิกช่องปลายทาง) วางผิดช่องให้คลิกช่องนั้นอีกครั้งเพื่อยกเลิก</div>
                   <DragMatch
                     pairs={it.pairs || []}
                     leftOrder={leftOrders[k]}

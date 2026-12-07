@@ -157,6 +157,9 @@ body{font-size:var(--step-base);height:100vh;display:flex;flex-direction:column;
 .dd-target.pending{border-style:solid;border-color:var(--cyan-d);background:rgba(61,139,255,.06);color:var(--cyan)}
 .dd-target.filled{border-style:solid;border-color:var(--green);background:var(--green-l);color:var(--green)}
 .dd-target.wrong-m{border-color:var(--red);background:var(--red-l)}
+.dd-target-text{min-width:0}
+.dd-undo{margin-left:auto;padding-left:10px;font-size:var(--step-xs);opacity:.65;flex-shrink:0}
+.dd-target:hover .dd-undo{opacity:1}
 .dd-item[draggable="true"]{cursor:grab}
 .dd-item.dragging{opacity:.45;cursor:grabbing}
 .dd-target.drag-over{border-style:solid;border-color:var(--cyan);background:var(--cyan-wash)}

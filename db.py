@@ -66,6 +66,7 @@ def init_db():
                 hints_used     INTEGER NOT NULL DEFAULT 0 CHECK(hints_used >= 0),
                 time_spent_sec INTEGER NOT NULL DEFAULT 0 CHECK(time_spent_sec >= 0),
                 completed      INTEGER NOT NULL DEFAULT 0 CHECK(completed IN (0, 1)),
+                completed_ever INTEGER NOT NULL DEFAULT 0 CHECK(completed_ever IN (0, 1)),
                 started_at     TEXT NOT NULL,
                 updated_at     TEXT NOT NULL,
                 PRIMARY KEY (student_id, course_id, lab_id, difficulty),
@@ -119,6 +120,7 @@ def init_db():
         # run last: they touch every table above, so all must exist first.
         _migrate_naive_timestamps(conn)
         _migrate_unearned_completions(conn)
+        _migrate_completed_ever(conn)
 
 
 def _migrate_naive_timestamps(conn):
@@ -171,6 +173,33 @@ def _migrate_unearned_completions(conn):
     )
     return cur.rowcount
 
+def _migrate_completed_ever(conn):
+    """Add `completed_ever`, the sticky record of having finished a lab at least
+    once, and backfill it from the completions standing after the clamp above.
+
+    `completed` alone could not carry this. It describes the *current* attempt,
+    so restarting a finished lab has to clear it — otherwise a row reporting no
+    steps done and still finished contradicts itself, and the clamp would keep
+    wiping it on every startup. But the course roadmap and the overall percentage
+    both read it as "this student has finished this lab", so clearing it revoked
+    the unlock of every later lab and dropped the percentage to 0. A student who
+    reopened Lab 1-3 to revise lost Lab 2, 3 and 4 to "locked" and watched 27%
+    become 0%, which punishes revising — the opposite of what the button is for.
+
+    Two different facts needed two columns: `completed` is where this attempt
+    stands, `completed_ever` is what was earned. Only the second one gates
+    unlocks and feeds the percentage, and nothing ever clears it.
+
+    Idempotent: the column is added once, and the backfill runs only in that same
+    first pass, so a later restart cannot resurrect a completion the clamp
+    cleared."""
+    cols = [r["name"] for r in conn.execute("PRAGMA table_info(progress)").fetchall()]
+    if "completed_ever" in cols:
+        return 0
+    conn.execute("ALTER TABLE progress ADD COLUMN completed_ever INTEGER NOT NULL "
+                 "DEFAULT 0 CHECK(completed_ever IN (0, 1))")
+    cur = conn.execute("UPDATE progress SET completed_ever = 1 WHERE completed = 1")
+    return cur.rowcount
 
 def _migrate_progress_table(conn):
     """One-time, idempotent migration that brings an older `progress` table up
@@ -300,19 +329,22 @@ def upsert_progress(student_id, lab_id, steps_done, total_steps, wrong_count, el
                 UPDATE progress SET
                     steps_done=?, total_steps=?, wrong_count=wrong_count+?,
                     hints_used=hints_used+?, time_spent_sec=time_spent_sec+?,
-                    completed=?, updated_at=?
+                    completed=?, completed_ever=MAX(completed_ever, ?), updated_at=?
                 WHERE student_id=? AND course_id=? AND lab_id=? AND difficulty=?
             """, (steps_done, total_steps, wrong_count, hints_used, elapsed_sec,
-                  1 if completed else (0 if reset else existing["completed"]), now,
+                  1 if completed else (0 if reset else existing["completed"]),
+                  1 if completed else 0, now,
                   student_id, course_id, lab_id, difficulty))
         else:
             conn.execute("""
                 INSERT INTO progress
                     (student_id, course_id, lab_id, difficulty, steps_done, total_steps,
-                     wrong_count, hints_used, time_spent_sec, completed, started_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     wrong_count, hints_used, time_spent_sec, completed, completed_ever,
+                     started_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, (student_id, course_id, lab_id, difficulty, steps_done, total_steps,
-                  wrong_count, hints_used, elapsed_sec, 1 if completed else 0, now, now))
+                  wrong_count, hints_used, elapsed_sec, 1 if completed else 0,
+                  1 if completed else 0, now, now))
 
         conn.execute("""
             INSERT INTO activity (student_id, day, seconds) VALUES (?, ?, ?)
@@ -322,7 +354,7 @@ def upsert_progress(student_id, lab_id, steps_done, total_steps, wrong_count, el
 
 def get_progress_for_student(student_id, course_id=None, difficulty=None):
     query = ("SELECT course_id, lab_id, difficulty, steps_done, total_steps, wrong_count, "
-              "hints_used, time_spent_sec, completed, updated_at FROM progress WHERE student_id=?")
+              "hints_used, time_spent_sec, completed, completed_ever, updated_at FROM progress WHERE student_id=?")
     params = [student_id]
     if course_id:
         query += " AND course_id=?"

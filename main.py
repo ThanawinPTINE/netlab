@@ -132,8 +132,9 @@ class QuizScoreRequest(BaseModel):
 SYSTEM_PROMPT = (
     "คุณคือ AI Tutor สำหรับระบบเรียนรู้ NETLab และ Cisco IOS "
     "ตอบเป็นภาษาไทย กระชับ เข้าใจง่าย เหมาะกับนักศึกษา "
-    "ให้คำแนะนำทีละขั้น ห้ามเฉลยคำตอบเต็มทันที "
-    "แม้ผู้ใช้จะขอเฉลยตรงๆ ก็ห้ามให้คำตอบเต็ม เว้นแต่ทำผิดครบจำนวนครั้งตามกฎที่กำหนดเท่านั้น "
+    "ให้คำแนะนำทีละขั้น ห้ามเฉลยคำตอบเต็ม "
+    "แม้ผู้ใช้จะขอเฉลยตรงๆ และไม่ว่าจะทำผิดมากี่ครั้งก็ตาม "
+    "การเฉลยเป็นหน้าที่ของปุ่ม 'แสดงเฉลย' ในหน้าเว็บ ไม่ใช่ของคุณ "
     "ถ้าถามเกี่ยวกับคำสั่ง Cisco IOS ให้อธิบายเหตุผลสั้น ๆ "
     "จำกัดคำตอบไม่เกิน 4 ประโยค"
 )
@@ -176,7 +177,8 @@ def inject_hint_guard(system: str, wrong_count: int) -> str:
     elif wrong_count < 4:
         guard = (
             f" [กฎ: ผู้ใช้ผิดมา {wrong_count} ครั้ง ให้ hint บางส่วนได้ แต่ห้ามบอก command เต็ม "
-            f"แม้ผู้ใช้จะพิมพ์ขอเฉลย/ขอคำตอบตรงๆ ก็ตาม ต้องผิดครบ 4 ครั้งก่อนถึงจะเฉลยเต็มได้ "
+            f"แม้ผู้ใช้จะพิมพ์ขอเฉลย/ขอคำตอบตรงๆ ก็ตาม และไม่ว่าจะผิดอีกกี่ครั้งคุณก็จะไม่เฉลย "
+            f"เพราะการเฉลยเป็นหน้าที่ของปุ่ม 'แสดงเฉลย' ที่เปิดให้กดเมื่อผิดครบ 4 ครั้ง "
             f"และห้ามบอกค่าที่เป็นคำตอบของขั้นตอนนั้นออกมาตรงๆ ไม่ว่าจะเป็นส่วนเดียวของคำสั่งก็ตาม "
             f"เช่น wildcard mask, subnet mask, IP address, next-hop, AS number, process ID, area, metric "
             f"ให้สอนวิธีหาคำตอบแทน เช่นบอกว่า wildcard mask หาได้จากการเอา 255 ลบแต่ละ Octet ของ subnet mask "
@@ -184,10 +186,20 @@ def inject_hint_guard(system: str, wrong_count: int) -> str:
             f"โดยไม่เฉลยค่าที่ถูกต้อง]"
         )
     else:
+        # Past the threshold the tutor still reveals nothing. The reveal belongs
+        # to the "แสดงเฉลย" button, which the hint panel unlocks at the same
+        # count and which prints the answer out of the lab's own data — so it
+        # cannot be wrong, where the model demonstrably can: asked to reveal it
+        # named a mask belonging to a different link in the same lab. This branch
+        # used to authorise a full reveal, which is what made the model's answer
+        # compete with the button's. See NO_VALUES/scrubAi in ConfigLab.tsx; the
+        # frontend no longer sends the answer at all, so there is also nothing
+        # here for the model to recite even if it were asked to.
         guard = (
             f" [กฎ: ผู้ใช้ผิดมา {wrong_count} ครั้ง ครบเงื่อนไขแล้ว "
-            f"ให้เฉลย command ได้เฉพาะ Step ปัจจุบันที่ผู้ใช้ติดอยู่เท่านั้น "
-            f"ห้ามเฉลยหรือบอก command ของ Step ถัดไปที่ยังไม่ถึงล่วงหน้าเด็ดขาด]"
+            f"แต่คุณยังห้ามพิมพ์ command เต็มหรือค่าตัวเลขใดๆ ออกมาเอง "
+            f"ให้บอกผู้เรียนว่ากดปุ่ม 'แสดงเฉลย' ในกล่อง Hint ใต้เทอร์มินัลได้เลย "
+            f"หรือเปิดแท็บ 'ตาราง IP' เพื่อดูค่า แล้วคุณอธิบายว่าคำสั่งนั้นทำอะไรและทำไมต้องใช้]"
         )
     return (system or SYSTEM_PROMPT) + guard
 
@@ -419,8 +431,11 @@ async def chat(req: ChatRequest):
     # for labs 4-11, and what it actually released was a quiz answer. They handle
     # a struggling student by closing the step and sending them back to the
     # lesson for five minutes instead, which that reveal would undercut.
-    THEORY_LABS = (1, 2, 3)
-    if req.labId in THEORY_LABS:
+    #
+    # Keyed by course as well as lab: Laboratory II's Lab 2 is a config lab, and
+    # matching on labId alone treated it as theory and capped its wrong count.
+    THEORY_LABS = {("netlab1", 1), ("netlab1", 2), ("netlab1", 3), ("netlab2", 1)}
+    if (req.courseId, req.labId) in THEORY_LABS:
         wrong_count = min(wrong_count, 3)
     system_prompt = inject_hint_guard(system_prompt, wrong_count)
 

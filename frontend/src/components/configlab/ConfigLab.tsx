@@ -64,7 +64,18 @@ export interface ConfigLabProps {
   systemSubject: string;
   systemRef: string;
   configRouterWords?: string[];
+  /** Extra per-mode vocabulary merged onto the base lists — a Laboratory II lab
+   *  passes SWITCH_MODE_KEYWORDS so switching commands are recognised, and the
+   *  new config-vlan / config-subif modes get a word list at all. Without one,
+   *  isGibberish() treats an unknown mode as having no keywords and nothing
+   *  typed in it is ever counted as a wrong attempt. */
+  extraModeKeywords?: Record<string, string[]>;
   extraSyntaxTemplates?: SyntaxTemplate[];
+  /** Which course's rows this lab reads and writes. `progress` is keyed
+   *  (student_id, course_id, lab_id, difficulty), so leaving this at the
+   *  default would make Laboratory II's Lab 1 overwrite Laboratory I's Lab 1:
+   *  same lab_id, same student. Laboratory II pages pass 'netlab2'. */
+  courseId?: 'netlab1' | 'netlab2';
 }
 
 interface AppState {
@@ -87,6 +98,10 @@ const MODE_LABEL: Record<string, string> = {
   'config-if': 'Interface Configuration',
   'config-router': 'Router Configuration',
   'config-line': 'Line Configuration',
+  // Laboratory II (switching). A mode with no entry here still works — the hint
+  // box falls back to the raw mode string — but it reads as jargon to a student.
+  'config-vlan': 'VLAN Configuration',
+  'config-subif': 'Subinterface Configuration',
 };
 
 function stepHint(s: Step, cmdIdx: number): HintEntry {
@@ -120,13 +135,18 @@ function ConfigLabInner(props: ConfigLabProps) {
     systemSubject,
     systemRef,
     configRouterWords,
+    extraModeKeywords,
     extraSyntaxTemplates,
+    courseId = 'netlab1',
   } = props;
 
   const { profile, token } = useAuth();
   const studentId = profile && 'studentId' in profile ? profile.studentId : null;
 
-  const MODE_KEYWORDS = useMemo(() => modeKeywords(configRouterWords), [configRouterWords]);
+  const MODE_KEYWORDS = useMemo(
+    () => modeKeywords(configRouterWords, extraModeKeywords),
+    [configRouterWords, extraModeKeywords],
+  );
 
   // ── core state machine — kept as a ref (not useState) because runCmd/tabComplete
   // must read-after-write synchronously within one event handler, which React's
@@ -154,12 +174,18 @@ function ConfigLabInner(props: ConfigLabProps) {
   const [sidebarMobileOpen, setSidebarMobileOpen] = useState(false);
   const [chatMobileOpen, setChatMobileOpen] = useState(false);
 
-  const { aiOnline, aiStatusText, modelTag } = useAiHealth();
+  // A guest has no token, so /chat refuses them — the pill must say so.
+  const { aiOnline, aiStatusText, modelTag } = useAiHealth(!!token);
 
   const [messages, setMessages] = useState<ChatMsg[]>([]);
   const [isBusy, setIsBusy] = useState(false);
   const [isTyping, setIsTyping] = useState(false);
   const termBusyRef = useRef(false);
+  /** The step's last command schedules advanceStep() 600 ms out so its message
+   *  is read first. A command typed inside that window used to be graded
+   *  against the step just finished and scored as a wrong attempt; runCmd()
+   *  now flushes the pending advance before grading. */
+  const pendingAdvanceRef = useRef<number | null>(null);
 
   const [pretestAnswers, setPretestAnswers] = useState<Record<number, { selected?: number; answered?: boolean }>>({});
   const [ddMap, setDdMap] = useState<Record<number, Record<number, { lpi: number; lv: string }>>>({});
@@ -174,6 +200,9 @@ function ConfigLabInner(props: ConfigLabProps) {
   });
 
   const [pcModalOpen, setPcModalOpen] = useState(false);
+  // Reset every time a PC dialog opens: the reveal is earned per visit, not
+  // left standing from the step before.
+  const [pcAnswerShown, setPcAnswerShown] = useState(false);
   const [pcModalPcId, setPcModalPcId] = useState<string | null>(null);
   const [pcModalSub, setPcModalSub] = useState('');
   const [pcIp, setPcIp] = useState('');
@@ -246,7 +275,7 @@ function ConfigLabInner(props: ConfigLabProps) {
         token,
         studentId,
         labId,
-        courseId: 'netlab1',
+        courseId,
         stepsDone: appRef.current.stepsDone.length,
         totalSteps: steps.length,
         wrongDelta: appRef.current.wrongSinceSave,
@@ -301,12 +330,14 @@ function ConfigLabInner(props: ConfigLabProps) {
       if (!studentId || !token) return;
       let row;
       try {
-        const data = await apiGetProgress(studentId, token, 'netlab1');
+        const data = await apiGetProgress(studentId, token, courseId);
         // The Roadmap greys out a locked lab; nothing stopped anyone opening it
         // by URL. Same rule, same data, no extra request.
-        const mine = buildLabsFromProgress(data.labs || []).find((l) => l.n === labId);
+        const mine = buildLabsFromProgress(data.labs || [], { course: courseId }).find((l) => l.n === labId);
         if (mine?.status === 'locked') {
-          window.location.replace('/course.html?locked=' + labId);
+          window.location.replace(
+            (courseId === 'netlab2' ? '/course2.html' : '/course.html') + '?locked=' + labId,
+          );
           return;
         }
         row = (data.labs || []).find((r) => r.lab_id === labId);
@@ -344,7 +375,7 @@ function ConfigLabInner(props: ConfigLabProps) {
       token,
       studentId,
       labId,
-      courseId: 'netlab1',
+      courseId,
       stepsDone: appRef.current.stepsDone.length,
       totalSteps: steps.length,
       wrongDelta: appRef.current.wrongSinceSave,
@@ -402,6 +433,10 @@ function ConfigLabInner(props: ConfigLabProps) {
   }
 
   function resetLab() {
+    if (pendingAdvanceRef.current !== null) {
+      window.clearTimeout(pendingAdvanceRef.current);
+      pendingAdvanceRef.current = null;
+    }
     setLabCompleteOpen(false);
     setShowCompleteChips(false);
     appRef.current = {
@@ -420,14 +455,17 @@ function ConfigLabInner(props: ConfigLabProps) {
     setPcPinged({});
     setPcCmdOpen(false);
     setTermLines([]);
-    tPrint('# เริ่ม Lab ใหม่อีกครั้งครับ — พิมพ์: enable', 't-info');
+    // Points at the task box rather than naming the command. This line is shared
+    // by every config lab, so "พิมพ์: enable" both gave away step 1 and was wrong
+    // for any lab that does not start there.
+    tPrint('# เริ่ม Lab ใหม่อีกครั้งครับ — ดูสิ่งที่ต้องทำได้จากกล่องด้านซ้าย', 't-info');
     rerender();
     setActiveTab('lab');
     // Without this the reset lived only in this tab: reloading restored the old
     // progress from the server and the restart silently undid itself.
     if (studentId && token) {
       apiSaveProgress({
-        token, studentId, labId, courseId: 'netlab1',
+        token, studentId, labId, courseId,
         stepsDone: 0, totalSteps: steps.length,
         wrongDelta: 0, hintsDelta: 0, elapsedSec: 0,
         completed: false, reset: true,
@@ -547,7 +585,15 @@ function ConfigLabInner(props: ConfigLabProps) {
     inp.focus();
   }
 
+  function flushPendingAdvance() {
+    if (pendingAdvanceRef.current === null) return;
+    window.clearTimeout(pendingAdvanceRef.current);
+    pendingAdvanceRef.current = null;
+    advanceStep();
+  }
+
   function runCmd(cmd: string) {
+    flushPendingAdvance();
     tPrint(appRef.current.prompt + ' ' + cmd);
     const step = steps[appRef.current.step - 1];
     if (!step) return;
@@ -572,7 +618,10 @@ function ConfigLabInner(props: ConfigLabProps) {
         appRef.current.cmdIdx = 0;
         rerender();
         notifyTerminal(cmd, true);
-        window.setTimeout(advanceStep, 600);
+        pendingAdvanceRef.current = window.setTimeout(() => {
+          pendingAdvanceRef.current = null;
+          advanceStep();
+        }, 600);
       } else {
         appRef.current.cmdIdx++;
         rerender();
@@ -607,43 +656,58 @@ function ConfigLabInner(props: ConfigLabProps) {
    * to revealing at the same number. */
   const WRONG_BEFORE_REVEAL = 4;
 
-  /** What this step's answer actually is, in words, for the reveal below.
-   * Every step shape has one; only its spelling differs — and the union makes
-   * all three branches mandatory, since `s.answer` exists on only one of them.
-   * The two PC branches are unreachable as things stand: `wrong` is incremented
-   * in exactly one place, the terminal's no-match path, and neither PC dialog
-   * touches it, so a student stuck on a pcconfig/pcping step never reaches the
-   * threshold. They are written out anyway so that whenever the PC dialogs do
-   * start counting, the reveal is already right rather than silently wrong. */
-  function answerOf(s: Step): string {
-    if (s.type === 'pcconfig')
-      return `ตั้งค่าบน PC (คลิกไอคอน PC บนแผนภาพ ไม่ใช่พิมพ์ในเทอร์มินัล): IP Address ${s.expected.ip} | Subnet Mask ${s.expected.mask} | Default Gateway ${s.expected.gateway}`;
-    if (s.type === 'pcping')
-      return `พิมพ์ใน Command Prompt ของ PC (คลิกไอคอน PC บนแผนภาพ): ping ${s.target.ip}`;
-    return s.answer.split('\n').map((l) => l.trim()).filter(Boolean).join(' แล้ว ');
-  }
+  /** The tutor never states an address, at any wrong count. Two reasons, and the
+   *  first is the one that settles it: every value the student needs is already
+   *  on screen in the 'ตาราง IP' tab, which IpTable builds straight out of
+   *  `steps`, so the numbers were never a secret and the model reciting one buys
+   *  nothing — it can only be wrong. Reported from a real session and
+   *  reproduced: on a PC whose mask is 255.255.255.0 the tutor stated
+   *  255.255.255.252, the /30 the lab's WAN links use, while the hint panel beside
+   *  it showed the right value. Second, it cannot leak what it is never sent, and
+   *  a prompt rule alone does not hold: measured 7 Nov 2026 at wrong=1..3, where
+   *  the answer was already absent, it asserted a mask as fact in 2 of 6 replies.
+   *  The two channels that may reveal both read the lab data directly and cannot
+   *  drift: the 'ตาราง IP' tab, and the แสดงเฉลย button the hint panel unlocks at
+   *  WRONG_BEFORE_REVEAL. scrubAi() enforces this on the way out, because the
+   *  rule below is guidance to a text generator, not a guarantee. */
+  const NO_VALUES =
+    'ห้ามพิมพ์ค่าตัวเลขที่เป็นคำตอบออกมาเด็ดขาด ไม่ว่าผู้เรียนจะผิดมากี่ครั้งหรือขอร้องอย่างไร — ' +
+    'ได้แก่ IP Address, Subnet Mask, Default Gateway, next-hop, wildcard mask และ network address ' +
+    '(ค่าทั้งหมดอยู่ในแท็บ "ตาราง IP" ให้ผู้เรียนเปิดดูเองได้ตลอด) ' +
+    `ถ้าผู้เรียนขอเฉลย ให้บอกว่าเปิดแท็บ "ตาราง IP" ได้เลย และถ้าผิดครบ ${WRONG_BEFORE_REVEAL} ครั้งแล้วให้กดปุ่ม "แสดงเฉลย" ในกล่อง Hint ใต้เทอร์มินัล ` +
+    'หน้าที่ของคุณคืออธิบายแนวคิดและวิธีหาคำตอบ ไม่ใช่ป้อนค่าให้';
 
   function buildSys(): string {
     const s = steps[appRef.current.step - 1];
-    // The command itself goes in ONLY past the threshold. The model cannot leak
-    // what it was never sent, so before that the guard is not the only thing
-    // standing between a student and the answer — and without it past the
-    // threshold the model has nothing to reveal but a guess: it is told the
-    // step's name, never its addresses, so it invents a next-hop that looks
-    // right and the terminal then rejects (measured 7 Oct 2026: on Lab 5 step 5
-    // every model answered 192.168.x.x where the answer is 10.0.0.2).
-    const reveal =
-      s && appRef.current.wrong >= WRONG_BEFORE_REVEAL
-        ? `\nคำตอบที่ถูกต้องของ Step นี้ (เฉลยได้แล้วเพราะผิดครบ ${WRONG_BEFORE_REVEAL} ครั้ง — บอกตามนี้ตรงๆ ห้ามแต่งค่าอื่นขึ้นมาเอง): ${answerOf(s)}`
-        : '';
     return (
       'Role: Cisco IOS Networking Tutor\nLanguage: Thai, ใช้ครับ\n' +
       `Subject: ${systemSubject}\nRef: ${systemRef}\n` +
-      'Rules: ตอบสั้นไม่เกิน 4 ประโยค, wrong>=4 ให้เฉลย\n' +
-      "UI ที่ผู้เรียนเห็นบนหน้าจอ (อ้างอิงได้เฉพาะสิ่งเหล่านี้เท่านั้น): แผนภาพ Topology ด้านบน | แท็บ 'ตาราง IP' มีตาราง IP/Subnet Mask/Interface ของทุกอุปกรณ์ | รายการขั้นตอนด้านซ้าย | กล่อง 'สิ่งที่ต้องทำตอนนี้' ใต้เทอร์มินัล ห้ามอ้างถึงเอกสาร ใบงาน หรือไฟล์ PDF ที่ไม่มีอยู่ในหน้าจอนี้\n" +
-      `Current: Step ${appRef.current.step}/${steps.length} — ${s ? s.name : ''} | Mode: ${appRef.current.prompt} | Wrong: ${appRef.current.wrong}` +
-      reveal
+      'Rules: ตอบสั้นไม่เกิน 4 ประโยค\n' +
+      NO_VALUES + '\n' +
+      "UI ที่ผู้เรียนเห็นบนหน้าจอ (อ้างอิงได้เฉพาะสิ่งเหล่านี้เท่านั้น): แผนภาพ Topology ด้านบน | แท็บ 'ตาราง IP' มีตาราง IP/Subnet Mask/Interface ของทุกอุปกรณ์ | รายการขั้นตอนด้านซ้าย | กล่อง 'สิ่งที่ต้องทำตอนนี้' ใต้เทอร์มินัล | กล่อง Hint ใต้เทอร์มินัล ซึ่งมีปุ่ม 'แสดงเฉลย' เปิดให้กดเมื่อผิดครบ 4 ครั้ง ห้ามอ้างถึงเอกสาร ใบงาน ไฟล์ PDF หรือเมนูอย่าง Desktop/IP Configuration ที่ไม่มีอยู่ในหน้าจอนี้ (คลิกไอคอน PC บนแผนภาพแล้วหน้าต่างเปิดขึ้นทันที)\n" +
+      `Current: Step ${appRef.current.step}/${steps.length} — ${s ? s.name : ''} | Mode: ${appRef.current.prompt} | Wrong: ${appRef.current.wrong}`
     );
+  }
+
+  /** Last line of defence on the way out. The prompt tells the model not to
+   *  state addresses; this makes it so. Any dotted quad in a reply is either a
+   *  value the student can already read off the 'ตาราง IP' tab — in which case
+   *  pointing at the tab loses nothing — or one the model invented, which is the
+   *  whole problem. An allowlist of the lab's own values would not help: the
+   *  255.255.255.252 that triggered this is a real value *in that lab*, just
+   *  belonging to a different link than the step the student was on.
+   *  Deliberately not applied to prefix notation (/24, /30) or to arithmetic
+   *  like "เอา 255 ลบแต่ละ Octet" — those teach the method without handing over
+   *  an answer, and IOS will not accept a prefix in place of a full mask anyway. */
+  const IPV4_LITERAL = /\b\d{1,3}(?:\.\d{1,3}){3}\b/g;
+  const REDACTED = 'ค่าในแท็บ "ตาราง IP"';
+  function scrubAi(text: string): string {
+    // A whole command is several literals in a row, and replacing each one
+    // separately reads as gibberish — `ip route <redacted> <redacted> <redacted>`.
+    // Collapsing a run back to one keeps the sentence readable.
+    return text
+      .replace(IPV4_LITERAL, REDACTED)
+      .replace(new RegExp(`(?:${REDACTED})(?:[\\s/]+${REDACTED})+`, 'g'), REDACTED);
   }
 
   /** `inHistory` says whether addMsg() has already put `msg` into chatHistory.
@@ -659,8 +723,12 @@ function ConfigLabInner(props: ConfigLabProps) {
       max_tokens: 150,
       token: studentId ? token : null,
       labId,
+      courseId,
     });
-    return res.content || 'ขออภัยครับ';
+    // Every reply the model produces goes through here, and nothing else does —
+    // showAnswer() builds its text from the lab data, so the button is not
+    // scrubbed along with it.
+    return scrubAi(res.content || 'ขออภัยครับ');
   }
 
   async function sendChat(text: string) {
@@ -699,6 +767,18 @@ function ConfigLabInner(props: ConfigLabProps) {
     addMsg('ai', `โหมดปัจจุบัน: ${appRef.current.prompt} (${label})\nคำสั่งที่ใช้ได้: ${kws.map((k) => '`' + k + '`').join(', ')}`);
   }
 
+  /** A failed tutor call used to be swallowed by a bare `catch {}`, so a student
+   *  whose session cannot reach /chat typed a wrong command and got nothing at
+   *  all — no reply, no error, while the status pill claimed the AI was ready.
+   *  Said once per visit: the terminal fires a call on every wrong command, and
+   *  repeating the same notice after each one would bury the lab output. */
+  const aiErrorShownRef = useRef(false);
+  function reportAiFailure(e: unknown) {
+    if (aiErrorShownRef.current) return;
+    aiErrorShownRef.current = true;
+    addMsg('ai', e instanceof Error ? e.message : 'ติดต่อ AI Tutor ไม่สำเร็จ ลองใหม่อีกครั้งครับ');
+  }
+
   function showProgressSummary() {
     addMsg('user', 'สรุปที่ทำมาแล้ว');
     if (!appRef.current.stepsDone.length) {
@@ -730,33 +810,113 @@ function ConfigLabInner(props: ConfigLabProps) {
           ? `ขั้นต่อไปคือ "${nextStep.name}" — สิ่งที่ต้องทำ: ${nextStep.cmdHint.desc}\nแสดงความยินดีสั้น 1 ประโยค แล้วอธิบายสิ่งที่ต้องทำต่อไปแบบกว้างๆ ให้ผู้ใช้คิดคำสั่ง Cisco IOS เองครับ ห้ามบอกคำสั่งเป๊ะๆ ตรงๆ`
           : 'นี่คือ step สุดท้ายของ Lab แล้ว แสดงความยินดีที่ทำสำเร็จสั้นๆ ครับ');
     } else {
-      const canReveal = appRef.current.wrong >= 4;
+      // `Goal` (the sub-command's description) at every wrong count, never
+      // `Expected` (the sub-command itself). Past the threshold the reveal is
+      // the แสดงเฉลย button's job, which prints the command out of the lab data
+      // instead of asking a text generator to recall it.
       const curHint = stepHint(s, appRef.current.cmdIdx);
       prompt =
         `"${cmd}" ผิด (ผิดมา ${appRef.current.wrong} ครั้ง) Mode:${appRef.current.prompt}` +
-        (canReveal ? ` Expected:${curHint.cmd}` : ` Goal:${curHint.desc}`) +
-        '\n' +
-        (canReveal
-          ? 'ผิดครบ 4 ครั้งแล้ว ให้เฉลยคำสั่งของขั้นย่อยนี้ได้ (ห้ามเฉลยคำสั่งย่อยถัดไปหรือ Step ถัดไป)'
+        ` Goal:${curHint.desc}\n` +
+        (appRef.current.wrong >= WRONG_BEFORE_REVEAL
+          ? `ผิดครบ ${WRONG_BEFORE_REVEAL} ครั้งแล้ว บอกผู้เรียนว่ากดปุ่ม "แสดงเฉลย" ในกล่อง Hint ใต้เทอร์มินัลได้เลย แล้วอธิบายว่าคำสั่งนั้นทำอะไร — แต่ห้ามพิมพ์คำสั่งหรือค่าตัวเลขออกมาเอง`
           : appRef.current.wrong >= 2
-            ? 'ให้ hint บางส่วน ห้ามบอกคำสั่งเต็มเด็ดขาด'
-            : 'อธิบายสั้นๆ ห้ามบอกคำสั่งเต็มเด็ดขาด');
+            ? 'ให้ hint บางส่วน ชี้ว่าผิดตรงไหน ห้ามบอกคำสั่งเต็มหรือค่าตัวเลขเด็ดขาด'
+            : 'อธิบายสั้นๆ ห้ามบอกคำสั่งเต็มหรือค่าตัวเลขเด็ดขาด');
     }
     setIsTyping(true);
     try {
       const r = await callAI(prompt, buildSys());
       setIsTyping(false);
       addMsg('ai', r);
-    } catch {
+    } catch (e) {
       setIsTyping(false);
+      reportAiFailure(e);
     } finally {
       termBusyRef.current = false;
     }
   }
 
+  /** The PC dialogs' counterpart to notifyTerminal(). Until this existed neither
+   *  dialog touched `wrong`, so a student stuck on a pcconfig/pcping step could
+   *  fail indefinitely without the threshold ever moving — which meant the
+   *  แสดงเฉลย button never appeared (countPcWrong() calls showHint() for this)
+   *  and the tutor, asked for the answer anyway, replied out of the lab's *other*
+   *  subnets. Observed on Lab 4 PC-A: it stated 255.255.255.252, the /30 the WAN
+   *  links use, for a PC whose mask is 255.255.255.0, while the hint panel beside
+   *  it showed the right value. It also means wrong answers on these steps
+   *  finally reach `wrong_count` in the database. */
+  async function notifyPc(step: Step, detail: string) {
+    if (termBusyRef.current || isBusy) return;
+    termBusyRef.current = true;
+    const prompt =
+      `${detail} (ผิดมา ${appRef.current.wrong} ครั้ง) Step: ${step.name}` +
+      ` Goal:${step.cmdHint.desc}\n` +
+      (appRef.current.wrong >= WRONG_BEFORE_REVEAL
+        ? `ผิดครบ ${WRONG_BEFORE_REVEAL} ครั้งแล้ว บอกผู้เรียนว่าเปิดแท็บ "ตาราง IP" ดูค่าได้เลย หรือกดปุ่ม "แสดงเฉลย" ในกล่อง Hint — ห้ามพิมพ์ค่าตัวเลขออกมาเอง`
+        : appRef.current.wrong >= 2
+          ? 'ให้ hint บางส่วน ชี้ว่าช่องไหนผิด ห้ามบอกค่าที่เป็นคำตอบเด็ดขาด'
+          : 'อธิบายสั้นๆ ห้ามบอกค่าที่เป็นคำตอบเด็ดขาด');
+    setIsTyping(true);
+    try {
+      const r = await callAI(prompt, buildSys());
+      setIsTyping(false);
+      addMsg('ai', r);
+    } catch (e) {
+      setIsTyping(false);
+      reportAiFailure(e);
+    } finally {
+      termBusyRef.current = false;
+    }
+  }
+
+  /** Both PC dialogs count a failed attempt the way the terminal's no-match path
+   *  does, so the reveal threshold is reachable and the database sees it. */
+  function countPcWrong() {
+    appRef.current.wrong++;
+    appRef.current.wrongSinceSave++;
+    // The hint panel is where the แสดงเฉลย button lives, and showHint() was
+    // only ever called from the terminal's no-match path — so on a PC step the
+    // panel never appeared and the button was unreachable. Now that the tutor
+    // reveals nothing, that button is the student's only way out.
+    showHint();
+    rerender();
+  }
+
+  /** The only channel that may state an answer, and it reads the lab data rather
+   *  than asking the model — so it cannot be wrong, and it cannot be talked into
+   *  firing early. It used to bail on `s.type`, leaving the PC steps with no
+   *  reveal at all; now that the tutor states no values, that was the one step
+   *  shape a stuck student had nowhere to turn on. */
+  /** The answer text for a PC step, the only place it is spelled out. Kept apart
+   *  from showAnswer() because the PC dialogs render it in place rather than
+   *  posting it to a chat panel the dialog is covering. */
+  function pcAnswerText(s: Step): string {
+    if (s.type === 'pcconfig')
+      return `IP Address: ${s.expected.ip}\nSubnet Mask: ${s.expected.mask}\nDefault Gateway: ${s.expected.gateway}`;
+    if (s.type === 'pcping') return `ping ${s.target.ip}`;
+    return s.answer;
+  }
+
   function showAnswer() {
     const s = steps[appRef.current.step - 1];
-    if (s && !s.type) addMsg('ai', `เฉลย Step ${appRef.current.step}:\n${s.answer}`);
+    if (!s) return;
+    if (s.type === 'pcconfig' || s.type === 'pcping') {
+      // Reached from the terminal's hint panel, with the dialog closed.
+      addMsg('ai', `เฉลย Step ${appRef.current.step} — คลิกไอคอน ${s.router} บนแผนภาพ:\n${pcAnswerText(s)}`);
+      setPcAnswerShown(true);
+      return;
+    }
+    addMsg('ai', `เฉลย Step ${appRef.current.step}:\n${s.answer}`);
+  }
+
+  /** Pressed inside a PC dialog. Renders in the dialog *and* posts to the chat,
+   *  so the student still has it after they close the window. */
+  function revealPcAnswer() {
+    const s = pcModalTargetRef.current || pcCmdTargetRef.current;
+    if (!s) return;
+    setPcAnswerShown(true);
+    addMsg('ai', `เฉลย Step ${appRef.current.step}:\n${pcAnswerText(s)}`);
   }
 
   // ── PC config modal ──
@@ -778,6 +938,7 @@ function ConfigLabInner(props: ConfigLabProps) {
     setPcGw(saved.gateway);
     setPcModalErr('');
     setPcFieldErr({ ip: false, mask: false, gateway: false });
+    setPcAnswerShown(false);
     setPcModalOpen(true);
   }
 
@@ -807,8 +968,14 @@ function ConfigLabInner(props: ConfigLabProps) {
     setPcFieldErr(fieldErr);
     if (errs.length) {
       setPcModalErr(errs.join(', ') + ' ไม่ถูกต้อง ลองเช็คอีกครั้งครับ');
+      countPcWrong();
+      notifyPc(target, `กรอกค่าบน ${target.router} ผิดที่ช่อง: ${errs.join(', ')}`);
       return;
     }
+    // Same reset as the terminal's match path: the next step starts from zero,
+    // or a student who struggled here would arrive at it already past the
+    // threshold and be handed its answer without earning it.
+    appRef.current.wrong = 0;
     const ip = pcIp.trim();
     const mask = pcMask.trim();
     const gateway = pcGw.trim();
@@ -838,6 +1005,7 @@ function ConfigLabInner(props: ConfigLabProps) {
     setPcCmdPcId(pcId);
     setPcCmdSub(isDone ? 'ทดสอบ ping สำเร็จไว้แล้วครับ (ลองใหม่ได้)' : 'พิมพ์ ping ตามด้วย IP ปลายทางแล้วกด Enter');
     setPcCmdScreen(pcPinged[pcId] || []);
+    setPcAnswerShown(false);
     setPcCmdOpen(true);
     window.setTimeout(() => pcCmdInputRef.current?.focus(), 50);
   }
@@ -877,12 +1045,16 @@ function ConfigLabInner(props: ConfigLabProps) {
         cls: 'pc-cmd-err',
       });
       setPcCmdScreen(screen);
+      countPcWrong();
+      notifyPc(target, `พิมพ์ "${cmd}" ใน Command Prompt ของ ${target.router} แต่ไม่ใช่คำสั่งที่ใช้ได้`);
       return;
     }
     const ip = m[1];
     if (ip !== target.target.ip) {
       screen.push({ text: `Ping request could not find host ${ip}. Please check the name and try again.`, cls: 'pc-cmd-err' });
       setPcCmdScreen(screen);
+      countPcWrong();
+      notifyPc(target, `ping ไปที่ ${ip} จาก ${target.router} แต่ไม่ใช่ปลายทางที่ขั้นนี้ต้องการ`);
       return;
     }
     screen.push({ text: '' });
@@ -895,6 +1067,7 @@ function ConfigLabInner(props: ConfigLabProps) {
     screen.push({ text: 'Approximate round trip times in milli-seconds:' });
     screen.push({ text: '    Minimum = 0ms, Maximum = 0ms, Average = 0ms', cls: 'pc-cmd-ok' });
     setPcCmdScreen(screen);
+    appRef.current.wrong = 0;
     const wasDone = appRef.current.stepsDone.indexOf(target.id) >= 0;
     const pcId = target.router;
     const label = target.target.label;
@@ -916,7 +1089,18 @@ function ConfigLabInner(props: ConfigLabProps) {
     setDdSel((prev) => (prev && prev.qi === qi && prev.pi === pi ? null : { qi, pi, value }));
   }
   function dropDD(qi: number, ti: number) {
-    if (!ddSel || ddSel.qi !== qi) return;
+    // Nothing picked up in this question: clicking a filled target undoes it.
+    if (!ddSel || ddSel.qi !== qi) {
+      if (ddMap[qi]?.[ti]) {
+        setDdMap((prev) => {
+          const qMap = { ...(prev[qi] || {}) };
+          delete qMap[ti];
+          return { ...prev, [qi]: qMap };
+        });
+        setDdSel(null);
+      }
+      return;
+    }
     const sel = ddSel;
     setDdMap((prev) => {
       const qMap = { ...(prev[qi] || {}) };
@@ -950,7 +1134,7 @@ function ConfigLabInner(props: ConfigLabProps) {
     setPretestAnswers(newAnswers);
     setScoreResult({ correct, total });
     if (studentId && token) {
-      apiSaveQuizScore({ token, labId, quizKey: 'pretest', score: correct, maxScore: total }).catch(() => {});
+      apiSaveQuizScore({ token, labId, courseId, quizKey: 'pretest', score: correct, maxScore: total }).catch(() => {});
     }
   }
 
@@ -977,6 +1161,7 @@ function ConfigLabInner(props: ConfigLabProps) {
     <>
       <a className="skip-link" href="#main">ข้ามไปเนื้อหาหลัก</a>
       <LabTopbar
+        courseId={courseId}
         labNumberBadge={labNumberBadge}
         breadcrumbChapter={breadcrumbChapter}
         aiOnline={aiOnline}
@@ -1130,13 +1315,31 @@ function ConfigLabInner(props: ConfigLabProps) {
         gateway={pcGw}
         err={pcModalErr}
         fieldErr={pcFieldErr}
+        wrong={appRef.current.wrong}
+        hintText={pcModalTargetRef.current ? pcModalTargetRef.current.cmdHint.desc : ''}
+        canReveal={appRef.current.wrong >= WRONG_BEFORE_REVEAL}
+        answer={pcAnswerShown && pcModalTargetRef.current ? pcAnswerText(pcModalTargetRef.current) : null}
+        onReveal={revealPcAnswer}
         onChangeIp={setPcIp}
         onChangeMask={setPcMask}
         onChangeGateway={setPcGw}
         onCancel={closePcConfig}
         onSubmit={submitPcConfig}
       />
-      <PcCmdModal ref={pcCmdInputRef} open={pcCmdOpen} pcId={pcCmdPcId} sub={pcCmdSub} screen={pcCmdScreen} onClose={closePcCmd} onKeyDown={handlePcCmdKey} />
+      <PcCmdModal
+        ref={pcCmdInputRef}
+        open={pcCmdOpen}
+        pcId={pcCmdPcId}
+        sub={pcCmdSub}
+        screen={pcCmdScreen}
+        wrong={appRef.current.wrong}
+        hintText={pcCmdTargetRef.current ? pcCmdTargetRef.current.cmdHint.desc : ''}
+        canReveal={appRef.current.wrong >= WRONG_BEFORE_REVEAL}
+        answer={pcAnswerShown && pcCmdTargetRef.current ? pcAnswerText(pcCmdTargetRef.current) : null}
+        onReveal={revealPcAnswer}
+        onClose={closePcCmd}
+        onKeyDown={handlePcCmdKey}
+      />
     </>
   );
 }
